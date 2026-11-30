@@ -1,0 +1,46 @@
+# For evaluation only. Settings come from .env (copy .env.example).
+#   docker compose up -d postgres                  database only
+#   docker compose --profile app up -d --build     database plus the packaged server and UI
+name: nexuswatch
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nexuswatch
+      POSTGRES_USER: nexuswatch
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexuswatch -d nexuswatch"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  server:
+    profiles: ["app"]
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ConnectionStrings__Database: Host=postgres;Database=nexuswatch;Username=nexuswatch;Password=${POSTGRES_PASSWORD}
+      Bootstrap__AdminEmail: ${NEXUSWATCH_ADMIN_EMAIL:-}
+      Bootstrap__AdminPassword: ${NEXUSWATCH_ADMIN_PASSWORD:-}
+      DataProtection__KeyDirectory: /var/lib/nexuswatch/keys
+      # Plain HTTP on loopback only. Production must terminate TLS and leave this unset (see docs/DEPLOYMENT_GUIDE.md).
+      Security__RequireHttps: "false"
+      ASPNETCORE_URLS: http://+:8080
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-5180}:8080"
+    volumes:
+      - keys:/var/lib/nexuswatch/keys
+
+volumes:
+  pgdata:
+  keys:

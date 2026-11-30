@@ -1,0 +1,24 @@
+[Unit]
+Description=NexusWatch monitoring server
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+User=nexuswatch
+Group=nexuswatch
+WorkingDirectory=/opt/nexuswatch
+ExecStart=/usr/bin/dotnet /opt/nexuswatch/NexusWatch.Server.dll
+# Secrets live here, readable by root and the service group only (chmod 640).
+EnvironmentFile=/etc/nexuswatch/server.env
+StateDirectory=nexuswatch
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=DataProtection__KeyDirectory=/var/lib/nexuswatch/keys
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+bin/
+obj/
+node_modules/
+dist/
+.data/
+.data-server.log
+keys/
+.env
+*.user
+TestResults/
+playwright-report/
+test-results/
+publish/

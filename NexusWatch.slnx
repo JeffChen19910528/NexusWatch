@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/NexusWatch.Agent.Core/NexusWatch.Agent.Core.csproj" />
+    <Project Path="src/NexusWatch.Agent.Linux/NexusWatch.Agent.Linux.csproj" />
+    <Project Path="src/NexusWatch.Agent.Windows/NexusWatch.Agent.Windows.csproj" />
+    <Project Path="src/NexusWatch.Contracts/NexusWatch.Contracts.csproj" />
+    <Project Path="src/NexusWatch.Core/NexusWatch.Core.csproj" />
+    <Project Path="src/NexusWatch.Launcher/NexusWatch.Launcher.csproj" />
+    <Project Path="src/NexusWatch.Monitoring/NexusWatch.Monitoring.csproj" />
+    <Project Path="src/NexusWatch.Server/NexusWatch.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/NexusWatch.Agent.Tests/NexusWatch.Agent.Tests.csproj" />
+    <Project Path="tests/NexusWatch.Agent.Windows.Tests/NexusWatch.Agent.Windows.Tests.csproj" />
+    <Project Path="tests/NexusWatch.Core.Tests/NexusWatch.Core.Tests.csproj" />
+    <Project Path="tests/NexusWatch.Launcher.Tests/NexusWatch.Launcher.Tests.csproj" />
+    <Project Path="tests/NexusWatch.Server.Tests/NexusWatch.Server.Tests.csproj" />
+  </Folder>
+</Solution>

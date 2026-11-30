@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The one-click executable. It references no other project: the server is a child process configured through
+    environment variables. scripts/package.cs publishes this with -p:PayloadDirectory=... to embed the server and
+    PostgreSQL; without a payload the program only reports that it was not packaged.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>NexusWatch</AssemblyName>
+    <RootNamespace>NexusWatch.Launcher</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PayloadDirectory)' != ''">
+    <EmbeddedResource Include="$(PayloadDirectory)/server.zip" LogicalName="payload.server.zip" />
+    <EmbeddedResource Include="$(PayloadDirectory)/postgres.tar.gz" LogicalName="payload.postgres.tar.gz" />
+    <EmbeddedResource Include="$(PayloadDirectory)/payload.id" LogicalName="payload.id" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NexusWatch.Launcher.Tests" />
+  </ItemGroup>
+
+</Project>

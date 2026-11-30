@@ -1,0 +1,40 @@
+[Unit]
+Description=NexusWatch monitoring agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=nexuswatch-agent
+Group=nexuswatch-agent
+ExecStart=/opt/nexuswatch-agent/NexusWatch.Agent.Linux
+WorkingDirectory=/opt/nexuswatch-agent
+StateDirectory=nexuswatch-agent
+StateDirectoryMode=0700
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+
+# Hardening: the agent only reads system state and writes to its state directory.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# MemoryDenyWriteExecute is deliberately absent: the .NET JIT needs it.
+
+# Keep the agent's own footprint bounded.
+MemoryMax=256M
+CPUQuota=20%
+Environment=DOTNET_gcServer=0
+
+[Install]
+WantedBy=multi-user.target
