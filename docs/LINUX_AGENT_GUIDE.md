@@ -1,59 +1,71 @@
-# Linux Agent
+# Linux agent
 
-> **驗證狀態**（Ubuntu 24.04，x64）：
-> - collector：WSL2 實機資料比對，另在 Linux 容器內以非 root 執行測試。
-> - systemd：以 **user service**（`Type=notify`）在 WSL2 實際執行並通過。
-> - `install-agent.sh`：在拋棄式容器中完整執行（`systemctl` 以替身取代），帳號、檔案權限、啟動執行檔、解除安裝均確認。
-> - **系統層級 systemd 服務（含 unit 內的 hardening 設定）尚未實際啟動過**，unit 僅通過 `systemd-analyze verify` 語法檢查。其他發行版與 ARM 未測試。
+**English** | [繁體中文](LINUX_AGENT_GUIDE.zh-TW.md)
 
-## 安裝
+> **Verification status** (Ubuntu 24.04, x64):
+> - Collectors: compared with real data on WSL2, and tested as a non-root user in a Linux container.
+> - systemd: run and passed as a **user service** (`Type=notify`) on WSL2.
+> - `install-agent.sh`: run completely in a throw-away container (with a stand-in for `systemctl`); account, file
+>   permissions, starting the program and uninstalling were confirmed.
+> - **The system-wide systemd service, including the hardening settings in the unit, has never actually been started**;
+>   the unit only passed `systemd-analyze verify`. Other distributions and ARM were not tested with this install method.
 
-需求：systemd、x64（套件自帶 .NET runtime；需要發行版的 `libicu`）。
+The [standalone program](../README.md#one-click-standalone-program) already includes this agent for the computer it
+runs on. This guide is for other computers, or for running the agent as a systemd service.
+
+## Install
+
+Requirements: systemd and x64 (the package includes the .NET runtime; the distribution's `libicu` is needed).
 
 ```bash
-# 將 publish/agent-linux 複製到目標主機後
+# after copying publish/agent-linux to the target computer
 chmod +x install-agent.sh
 sudo ./install-agent.sh --server https://monitor.corp.example --source "$PWD" --watch nginx.service --watch sshd.service
-# 依提示輸入 enrollment token（或用 NEXUSWATCH_TOKEN 環境變數；不要放在命令列參數）
+# enter the enrollment token when asked (or use the NEXUSWATCH_TOKEN variable; do not put it on the command line)
 ```
 
-安裝內容：`/opt/nexuswatch-agent`（root 擁有）、`/etc/nexuswatch-agent/appsettings.json`（640）、
-`/var/lib/nexuswatch-agent`（700，身分與緩衝）、系統帳號 `nexuswatch-agent`（不可登入）、`nexuswatch-agent.service`。
+It installs `/opt/nexuswatch-agent` (owned by root), `/etc/nexuswatch-agent/appsettings.json` (640),
+`/var/lib/nexuswatch-agent` (700, identity and buffer), the system account `nexuswatch-agent` (no login) and
+`nexuswatch-agent.service`.
 
-解除安裝：`sudo ./uninstall-agent.sh [--remove-data]`，並在 UI 撤銷。
+Uninstall with `sudo ./uninstall-agent.sh [--remove-data]` and revoke the agent in the web interface.
 
-## 收集內容與權限
+## Data and permissions
 
-服務**不需要 root**。
+The service **does not need root**.
 
-| 資料 | 來源 | 備註 |
+| Data | Source | Notes |
 |---|---|---|
-| CPU、記憶體、Swap、開機時間、行程/執行緒數 | `/proc` | CPU 頻率不可得時標示 Unsupported |
-| 檔案系統容量 | `/proc/mounts` + statvfs | 僅實體 / 網路檔案系統；根目錄為 overlay 時也收 |
-| 磁碟吞吐、IOPS、延遲 | `/proc/diskstats` | 無法對應區塊裝置的掛載標示 Unsupported |
-| 實體磁碟清單 | `/sys/block` | **不收 SMART 健康**（需要特權存取裝置） |
-| 網路 | `/sys/class/net` | 排除 `lo` 與 `veth*` |
-| 行程 | .NET Process API | 少數行程 CPU 時間可能無權讀取 |
-| systemd 服務 | `systemctl list-units`（固定參數、不經 shell） | 無 systemd 時 Unsupported |
-| 錯誤事件 | `journalctl --priority=err` | 帳號需在 `systemd-journal` 群組，否則標示 PermissionDenied |
+| CPU, memory, swap, boot time, process and thread counts | `/proc` | CPU frequency is *Unsupported* when not available |
+| File system capacity | `/proc/mounts` and statvfs | Physical and network file systems only; an overlay root is included |
+| Disk throughput, IOPS, latency | `/proc/diskstats` | Mounts that map to no block device are *Unsupported* |
+| Physical disk list | `/sys/block` | **No SMART health** (it needs privileged device access) |
+| Network | `/sys/class/net` | `lo` and `veth*` are excluded |
+| Processes | .NET Process API | The CPU time of a few processes may not be readable |
+| systemd services | `systemctl list-units` (fixed arguments, no shell) | *Unsupported* without systemd |
+| Error events | `journalctl --priority=err` | The account must be in the `systemd-journal` group, otherwise *PermissionDenied* |
 
-unit 內含 `NoNewPrivileges`、`ProtectSystem=strict`、空的 capability set、`MemoryMax=256M`、`CPUQuota=20%`。
+The unit sets `NoNewPrivileges`, `ProtectSystem=strict`, an empty capability set, `MemoryMax=256M` and `CPUQuota=20%`.
 
-## 設定
+## Configuration
 
-`/etc/nexuswatch-agent/appsettings.json`，鍵與 Windows Agent 相同（無 Iis / HyperV）。修改後 `sudo systemctl restart nexuswatch-agent`。
-憑證檔 `identity.dat` 以 `0600` 保護但**未加密**。
+`/etc/nexuswatch-agent/appsettings.json` uses the same keys as the Windows agent (without IIS and Hyper-V). After
+changes run `sudo systemctl restart nexuswatch-agent`. The credential file `identity.dat` is protected by mode `0600`
+but **not encrypted**.
 
-## 安裝後檢查
+## Checks after installation
 
-1. `systemctl status nexuswatch-agent` 為 active (running)；`ps -o user= -C NexusWatch.Agen` 為 `nexuswatch-agent`。
-2. UI 為 Online，檢查所有 collector（特別是 hardening 之下的 disk、network、services、events）。
-3. 比對 `free -b`、`df -B1`、`systemctl list-units --type=service`。
-4. 重開機後自動啟動。
-5. 停止一個被監看的**測試**服務，確認告警與恢復。
-6. 斷網後恢復，確認缺口補齊。
+1. `systemctl status nexuswatch-agent` shows active (running), and `ps -o user= -C NexusWatch.Agen` shows
+   `nexuswatch-agent`.
+2. The web interface shows *Online*; check every collector, especially disk, network, services and events under the
+   hardening settings.
+3. Compare with `free -b`, `df -B1` and `systemctl list-units --type=service`.
+4. It starts by itself after a reboot.
+5. Stop a watched **test** service; confirm the alert and the recovery.
+6. Disconnect and reconnect the network; confirm the gap is filled.
 
-## 疑難排解
+## Troubleshooting
 
-`journalctl -u nexuswatch-agent`。若 hardening 與特定環境衝突，用 `systemctl edit` 覆寫個別項目並記錄原因。
-WSL 注意：沒有任何終端連線時 WSL 會關閉整個 distro，服務會跟著停止，不適合當作正式監控主機。
+`journalctl -u nexuswatch-agent`. If a hardening setting conflicts with your environment, override that one setting with
+`systemctl edit` and record why. On WSL: when no terminal is connected, WSL shuts down the whole distribution and the
+service with it, so it is not suitable as a production monitored host.

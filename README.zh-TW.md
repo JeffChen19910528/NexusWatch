@@ -5,118 +5,84 @@
 集中式基礎設施監控平台：Windows／Linux 伺服器、IIS、資料庫、虛擬機器、網路設備與應用服務。
 畫面上的每個數值都來自實際收集；無法取得的指標會標示狀態與原因，不會顯示成 0，也不會用假資料填補。
 
-> 部分功能尚未在實體設備或需要管理員權限的環境驗證，詳見 [已知限制](docs/KNOWN_LIMITATIONS.md)。
+> 部分功能尚未在實體設備或需要管理員權限的環境驗證，詳見 [已知限制](docs/KNOWN_LIMITATIONS.zh-TW.md)。
 
 **第一次使用？** 直接照 [使用步驟](#使用步驟從啟動到看到本機資料) 操作。
 
 ## 使用步驟：從啟動到看到本機資料
 
-NexusWatch 分成兩個程式，**兩個都要執行**，儀表板才看得到電腦的資料：
-
-```
-Agent（裝在被監控的電腦） ──回傳資料──▶ 伺服器（單機版 exe：API、資料庫、儀表板） ◀── 瀏覽器
-```
-
-單機版 exe **只有伺服器，不含 Agent**。只啟動它，畫面上不會有任何電腦。
-以下以「在同一台 Windows 電腦上執行伺服器並監控自己」為例，指令都在 PowerShell 執行。
+雙擊單機版就會啟動伺服器、資料庫、儀表板和**監控這台電腦的 Agent**，不需要另外安裝或註冊。
+（macOS 版沒有 Agent，只有伺服器。）
 
 ### 步驟 1：準備程式
 
-需要兩樣東西。已經存在就跳過打包（打包的電腦需要 .NET SDK 10 以上與 Node.js 22）。先切換到專案資料夾。
+需要 `publish\release\NexusWatch-1.0.0-win-x64.exe`。沒有的話，在專案資料夾執行下列指令打包
+（打包的電腦需要 .NET SDK 10 以上與 Node.js 22）。修改過程式碼後也要重新打包。
 
-| 需要的程式 | 位置 | 沒有時執行 |
-|---|---|---|
-| 伺服器（單機版） | `publish\release\NexusWatch-1.0.0-win-x64.exe` | `dotnet run scripts/package.cs` |
-| Windows Agent | `publish\agent-windows\NexusWatch.Agent.Windows.exe` | `powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` |
+```powershell
+dotnet run scripts/package.cs
+```
 
-修改過程式碼後，需要重新執行對應的打包指令。
-
-### 步驟 2：啟動伺服器
+### 步驟 2：啟動
 
 1. 雙擊 `NexusWatch-1.0.0-win-x64.exe`，會開啟一個黑色的主控台視窗。
 2. **只有第一次**會要求建立管理員帳號：
    - 電子郵件：直接按 Enter 使用 `admin@nexuswatch.local`，或輸入自己的。
    - 密碼：直接按 Enter 由系統產生；或自行輸入兩次（至少 12 字元，含大小寫字母與數字）。輸入時畫面不會顯示字元。
    - **系統產生的密碼只顯示一次，請立刻記下來。** 唯一管理員的密碼沒有重設功能。
-3. 看到 `NexusWatch 已啟動：http://127.0.0.1:5180` 就完成了。請記下網址（5180 被占用時會換成別的埠）。
-4. **這個視窗要一直開著**，關掉就停止服務。
+3. 看到 `NexusWatch 已啟動：http://127.0.0.1:5180` 就完成了（5180 被占用時會換成別的埠）。第一次還會顯示
+   `這台電腦已註冊成功`。
+4. **這個視窗要一直開著**，關掉就停止監控。
 
-### 步驟 3：登入網頁
+### 步驟 3：登入並查看資料
 
-瀏覽器會自動開啟（沒有的話，手動輸入上面的網址）。用步驟 2 的帳號密碼登入。
-右上角的 **EN／中文** 可以切換語言。此時還沒有任何設備，是正常的。
-
-### 步驟 4：取得註冊權杖
-
-1. 左側選單點 **Agent 管理**。
-2. 點右上角 **註冊 Agent**。
-3. **說明**填任意名稱（例如「我的電腦」），有效時數保留 24，「附加到現有設備」留空，然後按 **儲存**。
-4. 複製畫面上的**權杖**。它只顯示一次、只能註冊一個 Agent；弄丟了就再建立一個。
-
-### 步驟 5：啟動本機的 Agent
-
-**另外開一個** PowerShell 視窗（不需要系統管理員），在專案資料夾執行：
-
-```powershell
-cd publish\agent-windows
-$env:Agent__ServerUrl = "http://127.0.0.1:5180"                      # 與步驟 2 顯示的網址相同
-$env:Agent__StateDirectory = "$env:LOCALAPPDATA\NexusWatch\Agent"    # Agent 的身分與暫存資料
-$env:Agent__EnrollmentToken = Read-Host "貼上註冊權杖"
-.\NexusWatch.Agent.Windows.exe
-```
-
-**指令照抄，不要把權杖寫進指令裡。** `Read-Host` 引號中的文字只是提示。執行到該行時畫面會出現
-`貼上註冊權杖:`，在冒號**後面**貼上權杖再按 Enter。整段一次貼上時，請確認最後一行有執行（沒有就按 Enter）；
-建議一行一行執行，避免後面的指令被當成權杖。
-
-出現 `Registered as agent …` 代表註冊成功。**這個視窗也要保持開著。**
-若出現 `The enrollment token is invalid, expired or already used`，按 Ctrl+C，重新執行 `Read-Host` 那一行與 exe。
-
-### 步驟 6：查看資料
-
-等大約一分鐘（預設每 30 秒收集一次）：
+瀏覽器會自動開啟（沒有的話，手動輸入上面的網址）。用步驟 2 的帳號密碼登入。右上角的 **EN／中文** 可以切換語言。
+本機資料約在一分鐘內出現。
 
 | 想看什麼 | 左側選單 |
 |---|---|
 | 整體狀態、CPU／記憶體／磁碟用量、趨勢、資料庫狀態 | **總覽** |
-| 單一電腦的詳細資料、處理程序、事件、收集器狀態 | **伺服器** → 點電腦名稱 |
+| 這台電腦的詳細資料、處理程序、事件、收集器狀態 | **伺服器** → 點電腦名稱 |
 | Agent 是否上線 | **Agent 管理** |
 | 磁碟用量 | **磁碟監控** |
 | Windows 服務（要記錄可用率與發出告警時，開啟該服務的「監看」開關） | **服務** |
 | 告警 | **告警中心**（門檻在 **設定 → 告警規則** 調整） |
 
-有些頁面沒有資料是正常的：**IIS 監控**需要這台電腦裝有 IIS（見 [Windows Agent 指南](docs/WINDOWS_AGENT_GUIDE.md)）；
+有些頁面沒有資料是正常的：**IIS 監控**需要這台電腦裝有 IIS，完整資料還需要[權限](#權限不足怎麼處理)；
 **虛擬機器**需要 Hyper-V 或在該頁新增 vSphere 連線；**容量規劃**的預估需要累積數天資料。
 
-### 步驟 7：停止與下次啟動
+### 步驟 4：停止與下次啟動
 
-- **停止：** 在 Agent 視窗與伺服器視窗分別按 Ctrl+C（或直接關閉視窗）。停止期間不會收集資料。
-- **下次啟動：** 先雙擊伺服器 exe（不會再詢問帳號），再開 PowerShell 啟動 Agent。**不需要新的權杖**：
+- **停止：** 在視窗按 Ctrl+C，或直接關閉視窗。停止期間不會收集資料。
+- **下次啟動：** 雙擊同一個 exe 即可，不會再詢問帳號，Agent 也沿用原本的身分。程式不會開機自動啟動。
+- **不想監控這台電腦**（只當伺服器）：在 PowerShell 執行 `.\NexusWatch-1.0.0-win-x64.exe --no-agent`。
 
-```powershell
-cd publish\agent-windows
-$env:Agent__ServerUrl = "http://127.0.0.1:5180"
-$env:Agent__StateDirectory = "$env:LOCALAPPDATA\NexusWatch\Agent"
-.\NexusWatch.Agent.Windows.exe
-```
+### 之前手動啟動過 Agent？（升級時必看）
 
-這種視窗模式不會開機自動啟動。Agent 可用 `Install-NexusWatchAgent.ps1` 安裝成 Windows 服務（需要系統管理員，
-**此安裝腳本尚未實際執行驗證過**），做法見 [Windows Agent 指南](docs/WINDOWS_AGENT_GUIDE.md)。單機版伺服器沒有服務模式。
+如果這台電腦以前依舊版步驟註冊過 Agent，啟動視窗會顯示「這台電腦已經有另外設定的 Agent」，**內建 Agent 不會啟動**。
+這是為了避免同一台電腦出現兩筆資料。要改由單機版自動監控，只需做一次：
+
+1. 停止原本手動啟動的 Agent（在它的視窗按 Ctrl+C）。
+2. 啟動單機版，登入網頁。
+3. 在 **Agent 管理** 找到原本的 Agent，按 **撤銷**。
+4. 停止單機版後重新啟動。
+
+內建 Agent 會沿用原本的設備，歷史資料會接續下去。舊的身分資料夾 `%LOCALAPPDATA%\NexusWatch\Agent` 之後用不到，可以刪除。
 
 ### 看不到資料時
 
 | 狀況 | 處理方式 |
 |---|---|
-| 網頁打不開 | 確認伺服器視窗還開著，網址與視窗中顯示的相同 |
-| 設備清單是空的 | Agent 沒有執行或尚未註冊成功，查看 Agent 視窗的訊息 |
-| `Registration failed` | 先確認 `Agent__ServerUrl` 正確、伺服器正在執行；權杖過期或用過就重新建立。修改後要停止 Agent 再啟動 |
-| `The server rejected this agent's credential` | Agent 在伺服器端已被撤銷；重建過伺服器資料時也要重新註冊。停止 Agent、刪除 `%LOCALAPPDATA%\NexusWatch\Agent`，再從步驟 4 做起 |
-| 設備顯示「離線」 | Agent 已停止，重新啟動它 |
+| 網頁打不開 | 確認單機版視窗還開著，網址與視窗中顯示的相同 |
+| 設備清單是空的 | 查看視窗訊息與資料夾中的 `logs\agent.log`、`logs\agent-setup.log`（位置見[資料、備份與升級](#資料備份與升級)） |
+| `這台電腦已經有另外設定的 Agent` | 見上一節 |
+| `伺服器拒絕本機 Agent` | 內建 Agent 被撤銷了，或資料庫換過。停止程式，刪除資料夾中的 `agent` 資料夾，再重新啟動 |
+| 設備顯示「離線」 | 程式已停止，或 Agent 意外結束（視窗會提示）。重新啟動 |
 | 某個指標顯示「—」 | 無法取得該指標。到設備頁面的「收集器狀態」查看原因；若是權限問題，見[權限不足怎麼處理](#權限不足怎麼處理) |
 
 ### 權限不足怎麼處理
 
-用一般 PowerShell 執行的 Agent 沒有系統管理員權限。**即使你的帳號是管理員，沒有選「以系統管理員身分執行」也一樣。**
+內建 Agent 和單機版用相同的權限執行。雙擊啟動時**沒有系統管理員權限，即使你的帳號是管理員也一樣。**
 大部分資料不受影響；下列項目會顯示「部分可用」「權限不足」或「—」：
 
 | 看到的情況 | 原因 | 需要的權限 |
@@ -128,25 +94,24 @@ $env:Agent__StateDirectory = "$env:LOCALAPPDATA\NexusWatch\Agent"
 
 不需要這些資料的話可以不處理。只想知道網站能不能用，可新增 **HTTP 可用性檢查**（見下方「監控其他對象」），不需要任何額外權限。
 
-#### 方法 A：以系統管理員身分執行 Agent（本機試用最簡單）
+不建議用系統管理員身分執行整個單機版：網頁伺服器也會跟著擁有管理員權限，而且這種執行方式沒有測試過。
 
-不會修改任何資料夾權限，關掉視窗就結束；代價是 Agent 在這段期間擁有完整管理員權限（Agent 只做唯讀收集），
-不建議長期用在正式環境。
+#### 方法 A：只讓 Agent 以系統管理員身分執行（本機試用）
 
-1. 在原本的 Agent 視窗按 **Ctrl+C**。同一時間只能執行一個 Agent。
-2. 開始功能表搜尋 PowerShell，按右鍵選 **以系統管理員身分執行**（請用同一個 Windows 帳號）。
-3. 執行下列指令。管理員視窗不會保留之前的設定，也不在專案資料夾，路徑要換成你的：
+單機版照常啟動但不帶內建 Agent，再另外用管理員權限執行**同一個身分**的 Agent。不會修改任何資料夾權限。
+Agent 在這段期間擁有完整管理員權限（它只做唯讀收集），不建議長期用在正式環境。**這個做法尚未以管理員權限實測。**
+請先照一般方式啟動過一次，確認這台電腦已註冊成功。
+
+1. 停止單機版。用一般 PowerShell，在 exe 所在資料夾執行 `.\NexusWatch-1.0.0-win-x64.exe --no-agent`。
+2. 開始功能表搜尋 PowerShell，按右鍵選 **以系統管理員身分執行**（請用同一個 Windows 帳號），執行：
 
 ```powershell
-cd "<專案資料夾>\publish\agent-windows"
-$env:Agent__ServerUrl = "http://127.0.0.1:5180"
-$env:Agent__StateDirectory = "$env:LOCALAPPDATA\NexusWatch\Agent"
+$data = "$env:LOCALAPPDATA\NexusWatch\Standalone"
+$env:Agent__ServerUrl = "http://127.0.0.1:5180"                 # 與單機版顯示的網址相同
+$env:Agent__StateDirectory = "$data\agent"                      # 沿用內建 Agent 的身分，不需要權杖
 $env:Agent__Iis__LogDirectories__0 = "$env:SystemDrive\inetpub\logs\LogFiles"   # 要分析 IIS 記錄才需要
-.\NexusWatch.Agent.Windows.exe
+& (Get-Item "$data\app\*\agent\NexusWatch.Agent.Windows.exe").FullName
 ```
-
-同一個帳號會沿用原本的身分，**不需要新權杖**。如果系統要求輸入「另一個」管理員帳號的密碼，Agent 的身分資料無法沿用，
-需要先在 **Agent 管理** 撤銷舊的 Agent，再依步驟 4、5 重新註冊。
 
 約一分鐘後重新整理 **IIS 監控**。IIS 記錄只統計**啟用分析之後新增**的請求，不匯入舊記錄；沒有人瀏覽網站就不會有數字，
 而且 IIS 寫入記錄可能延遲約一分鐘。若記錄資料夾改過位置，請填實際路徑。
@@ -154,17 +119,20 @@ $env:Agent__Iis__LogDirectories__0 = "$env:SystemDrive\inetpub\logs\LogFiles"   
 #### 方法 B：安裝成服務，只授與需要的權限
 
 服務以低權限的專用帳號執行，安裝腳本只授與 IIS 設定與記錄資料夾的讀取權，適合長期使用。限制：**這個腳本尚未實際執行驗證過**；
-網站的執行狀態可能仍讀不到。服務使用另一個帳號，所以要先撤銷視窗模式的 Agent、建立新權杖。步驟見
-[Windows Agent 指南](docs/WINDOWS_AGENT_GUIDE.md)。
+網站的執行狀態可能仍讀不到。步驟：在 **Agent 管理** 撤銷內建 Agent → 停止單機版並刪除資料夾中的 `agent` 資料夾 →
+用 `--no-agent` 啟動 → 建立權杖（「附加到現有設備」選這台電腦，保留歷史資料）→ 依
+[Windows Agent 指南](docs/WINDOWS_AGENT_GUIDE.zh-TW.md)安裝（需要先用 `scripts\publish.ps1` 建置套件）。
+之後照常雙擊啟動即可：單機版偵測到這台電腦已有 Agent，就不會啟動內建的。
 
-不建議把 IIS 設定資料夾的讀取權永久授與自己的日常帳號：之後用該帳號執行的任何程式都能讀取 IIS 設定。
+只需要讓內建 Agent 分析一般權限讀得到的記錄資料夾時，可在 [`server.env`](#進階設定serverenv) 加上
+`Agent__Iis__LogDirectories__0=資料夾路徑`。不建議把 IIS 設定資料夾的讀取權永久授與自己的日常帳號。
 
 ### 監控其他對象
 
 - **不用安裝 Agent 的檢查**（網站、連接埠、Ping、DNS、SQL Server）：先到 **伺服器 → 新增設備**，
   再到 **網路監控 → 可用性檢查 → 新增檢查**。網路設備用同一頁的 **SNMP 設備** 分頁。
-- **其他電腦：** 那台電腦要安裝 Agent，而且單機版預設只接受本機連線，要先依
-  [`server.env`](#進階設定serverenv) 設定 HTTPS（跨電腦連線尚未實際測試）。Linux 見 [Linux Agent 指南](docs/LINUX_AGENT_GUIDE.md)。
+- **其他電腦：** 那台電腦要[安裝 Agent](#加入其他電腦的-agent)，而且單機版預設只接受本機連線，要先依
+  [`server.env`](#進階設定serverenv) 設定 HTTPS（跨電腦連線尚未實際測試）。
 
 ## 功能
 
@@ -189,12 +157,13 @@ $env:Agent__Iis__LogDirectories__0 = "$env:SystemDrive\inetpub\logs\LogFiles"   
 | Web 介面 | `web/` | React 19、TypeScript、Vite、Ant Design 6、ECharts |
 | Windows Agent | `src/NexusWatch.Agent.Windows` | Windows Service |
 | Linux Agent | `src/NexusWatch.Agent.Linux` | systemd |
-| 一鍵啟用單機版 | `src/NexusWatch.Launcher` | .NET 10、內附 PostgreSQL 17 |
+| 一鍵啟用單機版 | `src/NexusWatch.Launcher` | .NET 10；內附伺服器、本機 Agent、PostgreSQL 17 |
 | 資料庫 | PostgreSQL 17 | |
 
 ## 一鍵啟用單機版
 
-單一檔案，內含伺服器、Web 介面、.NET Runtime 與 PostgreSQL。執行它的電腦**不需要**安裝 .NET、Node.js、Docker 或資料庫。
+單一檔案，內含伺服器、Web 介面、.NET Runtime、PostgreSQL 與監控本機的 Agent（macOS 除外）。執行它的電腦**不需要**安裝
+.NET、Node.js、Docker 或資料庫。
 
 ### 1. 打包
 
@@ -210,13 +179,13 @@ dotnet run scripts/package.cs -- win-x64 --skip-web   # 沿用已建置好的 We
 
 成品與 `SHA256SUMS.txt` 位於 `publish/release/`：
 
-| 平台 | 檔案 | 大小（約） | 測試情況 |
-|---|---|---|---|
-| Windows x64 | `NexusWatch-1.0.0-win-x64.exe` | 100 MB | 已在 Windows 11 實際執行 |
-| Linux x64 | `NexusWatch-1.0.0-linux-x64.tar.gz` | 80 MB | 已在未安裝 .NET 的 Debian 12 實際執行 |
-| Linux ARM64 | `NexusWatch-1.0.0-linux-arm64.tar.gz` | 80 MB | 以模擬方式執行過，**未在 ARM 實機測試** |
-| macOS Apple 晶片 | `NexusWatch-1.0.0-osx-arm64.tar.gz` | 165 MB | 僅完成打包，**從未執行過** |
-| macOS Intel | `NexusWatch-1.0.0-osx-x64.tar.gz` | 170 MB | 僅完成打包，**從未執行過** |
+| 平台 | 檔案 | 大小（約） | 內建 Agent | 測試情況 |
+|---|---|---|---|---|
+| Windows x64 | `NexusWatch-1.0.0-win-x64.exe` | 135 MB | 有 | 已在 Windows 11 實際執行 |
+| Linux x64 | `NexusWatch-1.0.0-linux-x64.tar.gz` | 116 MB | 有 | 已在未安裝 .NET 的 Debian 12 容器執行（沒有 systemd） |
+| Linux ARM64 | `NexusWatch-1.0.0-linux-arm64.tar.gz` | 110 MB | 有 | 以模擬方式執行過，**未在 ARM 實機測試** |
+| macOS Apple 晶片 | `NexusWatch-1.0.0-osx-arm64.tar.gz` | 165 MB | 無 | 僅完成打包，**從未執行過** |
+| macOS Intel | `NexusWatch-1.0.0-osx-x64.tar.gz` | 170 MB | 無 | 僅完成打包，**從未執行過** |
 
 ### 2. 啟動
 
@@ -246,6 +215,7 @@ tar -xzf NexusWatch-1.0.0-linux-x64.tar.gz
 | `--port 6000` | 網頁連接埠。預設 5180，被占用時自動往後找可用的埠 |
 | `--data-dir <資料夾>` | 資料存放位置（或設定環境變數 `NEXUSWATCH_HOME`） |
 | `--no-browser` | 不自動開啟瀏覽器 |
+| `--no-agent` | 不監控這台電腦，只當伺服器 |
 | `--help` | 說明。訊息語言依系統設定，可用 `NEXUSWATCH_LANG=en` 或 `zh_TW` 指定 |
 
 無人值守的第一次啟動，請設定 `NEXUSWATCH_ADMIN_EMAIL` 與 `NEXUSWATCH_ADMIN_PASSWORD`。
@@ -258,7 +228,8 @@ tar -xzf NexusWatch-1.0.0-linux-x64.tar.gz
 | Linux | `~/.local/share/NexusWatch/Standalone` |
 | macOS | `~/Library/Application Support/NexusWatch/Standalone` |
 
-裡面有資料庫（`db`）、加密金鑰（`keys`）、記錄（`logs`）、`settings.json`（含內附資料庫的密碼），
+裡面有資料庫（`db`）、加密金鑰（`keys`）、內建 Agent 的身分與暫存資料（`agent`）、記錄（`logs`）、
+`settings.json`（含內附資料庫的密碼），
 以及解開的程式檔（`app`，約 200 MB，需要時會自動重建）。繁體中文 Windows 上的中文資料夾路徑已測試通過。
 
 - **備份：** 先停止程式，再複製整個資料夾。Windows 上的金鑰綁定該電腦，把資料夾搬到另一台電腦後，
@@ -270,7 +241,8 @@ tar -xzf NexusWatch-1.0.0-linux-x64.tar.gz
 ### 進階設定：`server.env`
 
 預設只有本機可以連線。要調整伺服器設定時，在資料夾中建立 `server.env`（資料夾還不存在就先建立），
-每行寫一個 `KEY=VALUE`，然後重新啟動。已經設定的環境變數優先於這個檔案。
+每行寫一個 `KEY=VALUE`，然後重新啟動。已經設定的環境變數優先於這個檔案。`Agent__` 開頭的設定會套用到內建 Agent
+（鍵名見 [Windows Agent 指南](docs/WINDOWS_AGENT_GUIDE.zh-TW.md#設定檔)）。
 
 讓其他電腦（例如遠端 Agent）連入，必須使用對方信任的 HTTPS 憑證：
 
@@ -292,7 +264,8 @@ ConnectionStrings__Database=Host=db.internal;Database=nexuswatch;Username=nexusw
 
 ### 疑難排解
 
-- 記錄在 `logs/server.log`（上一次執行：`server.log.previous`）與 `logs/postgres.log`。
+- 記錄在 `logs/server.log`、`logs/agent.log`（上一次執行的檔名加上 `.previous`）、`logs/postgres.log`；
+  內建 Agent 註冊時的記錄在 `logs/agent-setup.log`。
 - 第一次啟動的記錄中會有**一筆**錯誤 `An error occurred using the connection to database 'nexuswatch'`。
   這是資料庫建立前的檢查；只要程式接著正常啟動，就不影響使用。
 - Windows 上「建立資料庫失敗」並提到缺少程式庫時，請安裝
@@ -303,7 +276,7 @@ ConnectionStrings__Database=Host=db.internal;Database=nexuswatch;Username=nexusw
 - 程式被強制結束或電腦斷電後，直接重新啟動（或執行 `stop`）即可，它會清理遺留的行程。
 
 單機版適合單一電腦的試用或小型使用，不會安裝成系統服務，也不會開機自動啟動。正式環境部署請看
-[部署指南](docs/DEPLOYMENT_GUIDE.md)。
+[部署指南](docs/DEPLOYMENT_GUIDE.zh-TW.md)。
 
 套件內含 PostgreSQL（[PostgreSQL License](https://www.postgresql.org/about/licence/)），二進位檔來自
 [embedded-postgres-binaries](https://github.com/zonkyio/embedded-postgres-binaries)（Apache License 2.0）。
@@ -331,16 +304,15 @@ dotnet NexusWatch.Server.dll create-admin admin@corp.example   # 會提示輸入
 
 密碼至少 12 字元，含大小寫與數字。首次登入後請清除設定中的 bootstrap 密碼。
 
-## 加入 Agent
+## 加入其他電腦的 Agent
 
-單機版沒有內含 Agent。要收集某台電腦的資料（包含執行伺服器的這台），需要另外加入。監控本機的逐步操作見
-[使用步驟](#使用步驟從啟動到看到本機資料)；正式安裝的流程：
+單機版只會自動監控執行它的那台電腦。要收集其他電腦的資料（或使用 Docker Compose、正式部署的伺服器）：
 
 1. 在介面開啟 **Agent 管理 → 註冊 Agent**，複製一次性權杖（只顯示一次）。
 2. 建置套件：`powershell -File scripts\publish.ps1`
-3. 依 [Windows Agent 指南](docs/WINDOWS_AGENT_GUIDE.md) 或 [Linux Agent 指南](docs/LINUX_AGENT_GUIDE.md) 安裝。
+3. 依 [Windows Agent 指南](docs/WINDOWS_AGENT_GUIDE.zh-TW.md) 或 [Linux Agent 指南](docs/LINUX_AGENT_GUIDE.zh-TW.md) 安裝。
 
 ## 文件
 
-[部署](docs/DEPLOYMENT_GUIDE.md) · [Windows Agent](docs/WINDOWS_AGENT_GUIDE.md) · [Linux Agent](docs/LINUX_AGENT_GUIDE.md) ·
-[安全](docs/SECURITY.md) · [已知限制](docs/KNOWN_LIMITATIONS.md)
+[部署](docs/DEPLOYMENT_GUIDE.zh-TW.md) · [Windows Agent](docs/WINDOWS_AGENT_GUIDE.zh-TW.md) ·
+[Linux Agent](docs/LINUX_AGENT_GUIDE.zh-TW.md) · [安全](docs/SECURITY.zh-TW.md) · [已知限制](docs/KNOWN_LIMITATIONS.zh-TW.md)

@@ -1,77 +1,113 @@
-# 已知限制
+# Known limitations
 
-## 尚未在真實環境驗收
+**English** | [繁體中文](KNOWN_LIMITATIONS.zh-TW.md)
 
-| 項目 | 目前驗證程度 | 需要 |
+## Not yet verified in a real environment
+
+| Item | How far it is verified | What is needed |
 |---|---|---|
-| Windows Agent 以 Windows Service 執行 | 只有主控台模式；安裝腳本未執行 | 管理員權限的 Windows Server |
-| Linux 系統層級 systemd 服務與 hardening | user service 通過；安裝腳本在容器中以替身 systemctl 執行 | root 權限的 Linux 主機 |
-| IIS 站台清單、繫結、站台狀態、Pool 身分、Pool CPU（`Microsoft.Web.Administration` 路徑） | **僅以假資料單元測試**；實際主機上因權限不足走降級路徑 | 可授權的 IIS 伺服器 |
-| IIS 日誌分析、HTTP 4xx/5xx 統計 | 以樣本日誌測試；實際日誌資料夾存取被拒 | 有日誌讀取權的 IIS 伺服器 |
-| Hyper-V | 只有「未安裝角色」路徑是真實的；其餘為假資料 | Hyper-V 主機 |
-| VMware vCenter / ESXi | VMware 官方 **vcsim 模擬器**＋假 SOAP 回應 | 真實 vCenter / ESXi |
-| SNMP | 容器中的 **net-snmp**（v3 SHA256+AES、v2c） | 實體交換器、路由器、防火牆 |
-| SQL Server 可用性 | 假的 TDS 監聽器 | 真實 SQL Server |
-| Email 通知 | 假 SMTP（無 TLS、無驗證） | 真實郵件伺服器 |
-| 伺服器部署在 IIS / Linux systemd | 只有文件與 unit 檔 | 對應主機 |
-| 用戶端憑證 | 處理器層級測試 | 真實 mTLS 環境 |
+| Windows agent running as a Windows service | Console mode only; the install script has not been run | A Windows Server with administrator rights |
+| Linux system-wide systemd service and hardening | A user service passed; the install script ran in a container with a stand-in `systemctl` | A Linux host with root |
+| IIS site list, bindings, site state, pool identity, pool CPU (the `Microsoft.Web.Administration` path) | **Unit tests with fake data only**; on a real host, missing permissions led to the reduced path | An IIS server that grants access |
+| IIS log analysis and HTTP 4xx/5xx statistics | Tested with sample logs; access to a real log folder was denied | An IIS server with readable logs |
+| Hyper-V | Only the "role not installed" path is real; the rest uses fake data | A Hyper-V host |
+| VMware vCenter / ESXi | VMware's **vcsim simulator** and fake SOAP responses | A real vCenter or ESXi |
+| SNMP | **net-snmp** in a container (v3 SHA256 + AES, v2c) | Real switches, routers and firewalls |
+| SQL Server availability | A fake TDS listener | A real SQL Server |
+| E-mail notifications | A fake SMTP server (no TLS, no authentication) | A real mail server |
+| Server deployed on IIS or Linux systemd | Documentation and unit file only | Such hosts |
+| Client certificates | Handler-level tests | A real mTLS environment |
 
-## 功能限制
+## Functional limits
 
-- **vSphere：** 不查詢 VM 網路吞吐（標示 Unsupported）。Guest 記憶體需要 VMware Tools，且是 vSphere quickStats 的估計值。多主機時主機數據為加總。
-- **Hyper-V：** 不回報 guest 實際記憶體用量（只有指派量）、虛擬磁碟容量、VM 網路；主機使用率看 Agent 的系統指標。
-- **SQL Server：** 只檢查 TDS pre-login，不驗證登入、資料庫或查詢健康。
-- **SNMP：** 裝置健康只有可用性與 HOST-RESOURCES CPU（支援時）；不含廠商 MIB（溫度、電源等）。介面最多 512。
-- **磁碟健康：** Windows 為 Storage 子系統摘要，不含原始 SMART；Linux 不收集。
-- **IIS：** HTTP 狀態分布與回應時間只來自日誌。沒有按回應時間分佈的百分位彙總，只有各週期 P95 的最大值。
-- **總覽網路吞吐**加總所有介面（含虛擬介面），虛擬化主機上可能重複計算。
-- **Dashboard 自訂**僅能顯示/隱藏與排序，不能拖曳或調整大小。
-- **容量預測**為線性外推，至少需要 3 天、48 個小時點；只以合成資料測試，尚無長期真實資料驗證。
-- **可用率**只計算有觀測到的期間；監控中斷期間不列入。
-- 監看中的序列若不再回報（例如磁碟被移除），既有告警會保持開啟直到手動解決或停用規則。
-- Windows 沒有「執行中但無回應」的服務偵測。
-- 沒有排程式維護視窗（只能設定裝置或告警抑制到某時間點）。
-- 沒有 MFA、AD/LDAP、SSO；沒有多租戶；沒有任何自動修復功能（刻意）。
-- TimescaleDB 未提供。Proxmox 只預留介面。
-- 介面支援英文與繁體中文。**伺服器或受監控主機產生的文字不翻譯**：告警訊息、設備事件、收集器診斷、通知內容、
-  稽核記錄，以及大部分欄位驗證錯誤訊息（驗證函式庫產生）。
-- 切換語言會重新建立畫面，尚未送出的表單內容與目前分頁選擇會重置。
+- **vSphere:** VM network throughput is not queried (*Unsupported*). Guest memory needs VMware Tools and is the vSphere
+  quickStats estimate. With several hosts, host figures are totals.
+- **Hyper-V:** actual guest memory use (only the assigned amount), virtual disk capacity and VM network are not
+  reported; for host usage see the agent's system metrics.
+- **SQL Server:** only the TDS pre-login is checked, not sign-in, databases or queries.
+- **SNMP:** device health is availability and HOST-RESOURCES CPU (where supported); no vendor MIBs (temperature, power
+  and so on). At most 512 interfaces.
+- **Disk health:** on Windows a summary from the Storage subsystem, without raw SMART; not collected on Linux.
+- **IIS:** HTTP status distribution and response times come from logs only. There is no percentile across the whole
+  distribution, only the highest P95 of the individual intervals.
+- **Overview network throughput** adds up all interfaces, including virtual ones, so virtualization hosts may count
+  traffic twice.
+- **Dashboard customisation** can only show, hide and reorder; no dragging or resizing.
+- **Capacity forecasts** are linear extrapolations needing at least 3 days and 48 hourly points; tested with synthetic
+  data only, not validated against long real history.
+- **Availability** counts only periods with observations; gaps in monitoring are left out.
+- If a watched series stops reporting (for example a removed disk), its open alert stays until resolved by hand or the
+  rule is disabled.
+- On Windows there is no detection of a service that is running but not responding.
+- No scheduled maintenance windows (a device or alert can only be suppressed until a time).
+- No MFA, AD/LDAP or SSO; no multi-tenancy; no automatic remediation (by design).
+- TimescaleDB is not provided. Proxmox has only a reserved interface.
+- The interface is in English and Traditional Chinese. **Text generated by the server or the monitored hosts is not
+  translated**: alert messages, device events, collector diagnostics, notification content, the audit log and most
+  field validation messages (generated by the validation library).
+- Switching language rebuilds the screen: unsent form input and the selected tab are reset.
 
-## 資料庫監控
+## Database monitoring
 
-- 狀態只代表**服務是否執行中**或**連接埠是否有回應**，不代表資料庫可以正常查詢。不收集受監控資料庫的大小、連線數、
-  複寫或備份狀態（需要各引擎的帳密，本版未做）。只有 NexusWatch 自身的 PostgreSQL 顯示版本、大小、連線數。
-- 自動偵測依服務名稱判斷。以容器執行、自訂服務名稱、或以一般行程啟動的資料庫（含 SQL Server LocalDB）不會被偵測，
-  需另外新增 SQL Server 或 TCP 檢查。
-- TCP 檢查只有指向 1433、1521、3306、5432、6379、27017 時才列為資料庫端點。
-- 以**真實的資料庫引擎服務**做自動偵測尚未在實際主機驗證；偵測邏輯以自動化測試驗證。
+- Status only means **the service is running** or **the port answers**, not that the database can serve queries. Size,
+  connections, replication and backup state of monitored databases are not collected (that needs credentials for each
+  engine and is not built). Only NexusWatch's own PostgreSQL shows version, size and connections.
+- Automatic detection goes by service name. Databases in containers, under custom service names or run as ordinary
+  processes (including SQL Server LocalDB) are not detected; add a SQL Server or TCP check for them.
+- A TCP check counts as a database endpoint only for ports 1433, 1521, 3306, 5432, 6379 and 27017.
+- Automatic detection of **real database engine services** has not been verified on a real host; the detection logic is
+  covered by automated tests.
 
-## 單機版
+## Standalone program
 
-- **macOS 兩個套件只完成打包，從未執行過。** Linux ARM64 只在模擬環境執行過。Linux x64 只在 Debian 12 與 .NET SDK 容器測試。
-- Windows 版只在一台已安裝開發工具的 Windows 11 測試，**未在全新安裝的 Windows 驗證**。內附的 PostgreSQL 沒有附
-  `vcruntime140.dll`；缺少時啟動器會依結束碼提示安裝 VC++ 可轉散發套件，這個提示路徑也未實際觸發過。
-- 執行檔沒有數位簽章，macOS 版未公證，可能被 SmartScreen、Gatekeeper 或防毒軟體攔阻。
-- 不會安裝成系統服務、不會開機自動啟動、沒有系統匣圖示或自訂圖示；主控台視窗需保持開啟。
-- 內附 PostgreSQL 二進位檔來自第三方重新封裝的 zonky `embedded-postgres-binaries`（Maven Central），版本與 SHA-256
-  固定於 `scripts/package.cs`；安全更新需手動改版號與雜湊後重新打包。沒有 PostgreSQL 主要版本升級功能。
-- 沒有內建自動更新、自動備份與管理員密碼重設。套件不含 Agent。
-- `settings.json` 以明文保存內附資料庫的密碼（資料庫只監聽本機；Linux/macOS 上檔案權限為 600，Windows 依使用者設定檔權限）。
-- Windows 上停止時伺服器行程是直接結束（資料庫則是正常關閉）；伺服器狀態都在資料庫交易中。
-- 中文等非英文路徑已測試。若路徑含系統字碼頁無法表示的字元（例如英文版 Windows 上的中文使用者名稱），**未驗證**，
-  失敗時請用 `--data-dir` 指定英數路徑。
-- 第一次啟動的 `server.log` 會有一筆資料庫連線錯誤（migration 建立資料庫前的探測），不影響使用。
-- 以 `server.env` 開放給其他電腦連線時，只實測過本機位址上的自簽憑證 HTTPS，未做跨電腦連線。
+- **The two macOS packages have only been built, never run.** Linux ARM64 has only run under emulation. Linux x64 has
+  only been tested on Debian 12 and a .NET SDK container.
+- The Windows program has been tested on one Windows 11 computer with development tools installed, **not on a freshly
+  installed Windows**. The bundled PostgreSQL comes without `vcruntime140.dll`; if it is missing, the launcher suggests
+  installing the VC++ Redistributable based on the exit code, a path that has never been triggered.
+- The executables are not signed, and the macOS builds are not notarized, so SmartScreen, Gatekeeper or antivirus
+  software may block them.
+- It does not install itself as a service, does not start with the system and has no tray icon or custom icon; the
+  console window must stay open.
+- **Built-in agent:**
+  - macOS packages have none, because there is no macOS agent.
+  - It runs with the same rights as the program. Data that needs more rights (see the
+    [Windows agent guide](WINDOWS_AGENT_GUIDE.md)) is reported as partial or missing.
+  - On Linux it has been tested only in containers without systemd, so the services and events collectors reported
+    *Unsupported* there; it has not been tested on a Linux installation with systemd.
+  - Whether this computer already has an agent is decided by **host name and platform**. If another computer with the
+    same name and platform reports to this server, the built-in agent is not started while that agent is active; if
+    that agent was revoked, the built-in agent takes over its device and history. Use `--no-agent` in that case.
+  - Its identity belongs to one database. After pointing `server.env` at another database or recreating the database,
+    stop the program and delete the `agent` folder in the data folder.
+- The bundled PostgreSQL binaries are repackaged by a third party, zonky `embedded-postgres-binaries` (Maven Central).
+  Version and SHA-256 are pinned in `scripts/package.cs`; security updates mean changing both by hand and packaging
+  again. There is no PostgreSQL major version upgrade.
+- No automatic update, automatic backup or administrator password reset.
+- `settings.json` stores the bundled database password in plain text (the database listens on loopback only; on Linux
+  and macOS the file mode is 600, on Windows it relies on the user profile's permissions).
+- On Windows, stopping ends the server and agent processes directly (the database shuts down cleanly); server state is
+  in database transactions.
+- Non-English paths such as Chinese ones are tested. Paths with characters outside the system code page (for example a
+  Chinese user name on English Windows) are **not verified**; if it fails, choose a plain English path with
+  `--data-dir`.
+- The first start writes one database connection error to `server.log` (the check made before the migration creates the
+  database). It is harmless.
+- Opening it to other computers with `server.env` has only been tested with a self-signed certificate on a local
+  address, not between two computers. The built-in agent uses a plain HTTP loopback address if the server has one,
+  otherwise the HTTPS address with `localhost`, whose certificate must be valid for that name. Set `Agent__ServerUrl` in
+  `server.env` to change it.
 
-## 規模與可用性
+## Scale and availability
 
-- **未做負載或長時間（soak）測試。** 實際驗證規模只有 2 個 Agent 與少量探測。
-- 伺服器只能單一實例，無高可用。
-- 告警引擎每 10 秒逐規則查詢；容量頁面將區間內 rollup 載入記憶體彙總。裝置數量大時需要先量測。
+- **No load or long-running (soak) tests.** Verified only with 2 agents and a few checks.
+- The server runs as a single instance, without high availability.
+- The alert engine queries rule by rule every 10 seconds; the capacity page loads the rollups of the period into memory
+  to aggregate them. Measure before monitoring many devices.
 
-## 其他
+## Other
 
-- Linux / 容器上的 Data Protection 金鑰檔未加密。
-- 秘密遮罩以樣式比對，無法保證完整。
-- ESLint 9 已被上游標示停止支援（目前相容性考量未升級）。
-- UI 元件庫打包後約 1.26 MB（gzip 約 400 KB）。
+- Data Protection key files on Linux and in containers are not encrypted.
+- Secret masking matches patterns and cannot be guaranteed to be complete.
+- ESLint 9 is marked end-of-life upstream (not yet upgraded for compatibility reasons).
+- The UI component library is about 1.26 MB when bundled (about 400 KB gzipped).

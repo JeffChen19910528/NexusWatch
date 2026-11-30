@@ -1,93 +1,108 @@
-# Windows Agent
+# Windows agent
 
-> **驗證狀態：** collector 已在 Windows 11（非管理員、主控台模式）以真實資料驗證。
-> **Windows Service 安裝腳本尚未實際執行過**（尚未在具管理員權限的環境測試），僅通過語法檢查與「非管理員時拒絕執行」。
-> 請先在測試用 Windows Server 完成下方的「安裝後檢查」。
+**English** | [繁體中文](WINDOWS_AGENT_GUIDE.zh-TW.md)
 
-## 安裝
+> **Verification status:** the collectors have been verified with real data on Windows 11 (not elevated, console mode).
+> **The Windows service install script has never been run for real** (no environment with administrator rights was
+> available); only its syntax and its refusal to run without those rights were checked.
+> Carry out *Checks after installation* on a test Windows Server first.
 
-1. UI → Agent Management → Enroll an agent，複製 token。
-2. 將 `publish\agent-windows` 複製到目標主機。
-3. 以**系統管理員** PowerShell 執行（安裝需要管理員；服務本身不是）：
+The [standalone program](../README.md#one-click-standalone-program) already includes this agent for the computer it
+runs on. This guide is for other computers, or for running the agent as a Windows service.
+
+## Install
+
+1. In the web interface: **Agent Management → Enroll an agent**, then copy the token.
+2. Copy `publish\agent-windows` to the target computer.
+3. Run this in an **administrator** PowerShell (installing needs administrator rights; the service itself does not):
 
 ```powershell
 .\Install-NexusWatchAgent.ps1 -ServerUrl https://monitor.corp.example -SourcePath . `
   -WatchedServices W3SVC,MSSQLSERVER `
-  -IisConfigurationAccess -IisLogPath C:\inetpub\logs\LogFiles    # 僅 IIS 主機需要
+  -IisConfigurationAccess -IisLogPath C:\inetpub\logs\LogFiles    # IIS hosts only
 ```
 
-腳本會：複製到 `C:\Program Files\NexusWatch\Agent`、建立服務 `NexusWatchAgent`（帳號 `NT SERVICE\NexusWatchAgent`、延遲自動啟動、失敗自動重啟）、
-加入 *Performance Monitor Users* 與 *Event Log Readers*、鎖定 `%ProgramData%\NexusWatch\Agent` 權限、提示輸入 token。
+The script copies the files to `C:\Program Files\NexusWatch\Agent`, creates the service `NexusWatchAgent` (account
+`NT SERVICE\NexusWatchAgent`, delayed automatic start, restart on failure), adds the account to *Performance Monitor
+Users* and *Event Log Readers*, restricts `%ProgramData%\NexusWatch\Agent`, and asks for the token.
 
-解除安裝：`.\Uninstall-NexusWatchAgent.ps1 [-RemoveData]`，並在 UI 撤銷該 Agent。
+Uninstall with `.\Uninstall-NexusWatchAgent.ps1 [-RemoveData]` and revoke the agent in the web interface.
 
-## 權限與各項資料
+## Permissions and data
 
-| 資料 | 非管理員 | 備註 |
+| Data | Without administrator rights | Notes |
 |---|---|---|
-| CPU、記憶體、Page file、行程/執行緒數、開機時間 | 可（已驗證） | |
-| 磁碟容量、吞吐、IOPS、延遲 | 可（已驗證） | 該週期沒有 I/O 時不回報延遲 |
-| 實體磁碟健康 | 測試主機可讀 | 為 Windows Storage 子系統回報值，非原始 SMART；被拒時標示 PermissionDenied |
-| 網路介面與計數器 | 可（已驗證） | NDIS filter 虛擬層會排除 |
-| 服務清單與狀態 | 可（已驗證） | Windows 無 Failed 狀態：停止且結束碼非 0/1077 視為 Failed |
-| 事件日誌 System/Application 的 Error、Critical | 可（已驗證） | Security 日誌不收集 |
-| 行程 CPU | 部分 | 其他使用者的行程常無權讀取，會列出數量 |
-| IIS App Pool 狀態、worker 數、記憶體 | 可（已驗證，經 `APP_POOL_WAS` 計數器） | |
-| IIS 站台清單、繫結、站台狀態、Pool 身分 | **需讀取 IIS 設定** | 見下節 |
-| IIS App Pool CPU | 需能開啟 w3wp 行程 | 否則 PermissionDenied |
-| IIS 日誌分析 | 需日誌資料夾讀取權 | |
-| Hyper-V | 需 *Hyper-V Administrators* | 非 Hyper-V 主機回報 Unsupported（已驗證） |
+| CPU, memory, page file, process and thread counts, boot time | Yes (verified) | |
+| Disk capacity, throughput, IOPS, latency | Yes (verified) | No latency is reported for a period without I/O |
+| Physical disk health | Readable on the test host | As reported by the Windows Storage subsystem, not raw SMART; *PermissionDenied* if refused |
+| Network interfaces and counters | Yes (verified) | NDIS filter layers are excluded |
+| Service list and state | Yes (verified) | Windows has no *Failed* state: stopped with an exit code other than 0 or 1077 counts as *Failed* |
+| Errors and critical events in the System and Application logs | Yes (verified) | The Security log is not collected |
+| Process CPU | Partly | Processes of other users often cannot be read; their number is reported |
+| IIS application pool state, worker count, memory | Yes (verified, through the `APP_POOL_WAS` counters) | |
+| IIS site list, bindings, site state, pool identity | **Needs access to the IIS configuration** | See below |
+| IIS application pool CPU | Needs to open the w3wp process | Otherwise *PermissionDenied* |
+| IIS log analysis | Needs read access to the log folder | |
+| Hyper-V | Needs *Hyper-V Administrators* | A computer without Hyper-V reports *Unsupported* (verified) |
 
-## 視窗模式（未安裝服務）出現權限不足
+## Missing permissions in console mode (no service)
 
-上表是服務帳號的情況。直接在 PowerShell 執行 Agent 時，權限等同該視窗；未提升權限的視窗讀不到 IIS 設定。
-處理步驟（以系統管理員身分執行，或改裝成服務）見 [README 的「權限不足怎麼處理」](../README.zh-TW.md#權限不足怎麼處理)。
-`-IisConfigurationAccess`、`-IisLogPath` 是**安裝腳本**的參數，對視窗模式無效。
+The table above describes the service account. An agent run directly in PowerShell has the rights of that window, and a
+window that is not elevated cannot read the IIS configuration. See
+[Fixing missing permissions](../README.md#fixing-missing-permissions) in the README (run as administrator, or install
+the service). `-IisConfigurationAccess` and `-IisLogPath` are parameters of the **install script**; they have no effect
+in console mode.
 
-## IIS 監控的權限取捨
+## The permission trade-off for IIS
 
-`-IisConfigurationAccess` 授予服務帳號讀取 `%windir%\System32\inetsrv\config`。其中的密碼仍是加密的，Agent 也不讀取該欄位。
+`-IisConfigurationAccess` lets the service account read `%windir%\System32\inetsrv\config`. Passwords stored there stay
+encrypted, and the agent does not read those fields.
 
-**未確定事項：** 站台與 Pool 的**執行時狀態**經由 `Microsoft.Web.Administration` 取得時，IIS 常要求管理員權限。
-Pool 狀態有計數器後備；站台狀態沒有。若驗收發現虛擬帳號仍讀不到 `iis.site.up`，可選擇：
+**Open question:** reading the **runtime state** of sites and pools through `Microsoft.Web.Administration` often needs
+administrator rights. Pool state has a performance counter fallback; site state does not. If the virtual account still
+cannot read `iis.site.up`, you can:
 
-1. 以 HTTP 探測監控網站可用性（建議，不需任何額外權限，也比「Started」更能反映實際狀況）；或
-2. 經資安核准後讓服務以較高權限帳號執行。這違反最小權限原則，需明確記錄與核准。
+1. monitor the website with an HTTP check (recommended: it needs no extra rights and says more than *Started*); or
+2. after a security review, run the service under a more privileged account. This breaks least privilege and should be
+   recorded and approved.
 
-Agent 絕不呼叫 Start / Stop / Recycle，也不寫入設定。
+The agent never calls Start, Stop or Recycle and never writes configuration.
 
-## IIS 日誌
+## IIS logs
 
-需要 W3C 格式且欄位含 `sc-status`（回應時間另需 `time-taken`）。首次啟動只記錄目前檔尾，不匯入歷史；之後只計算新增的完整行。
-IIS 緩衝寫入日誌，數字可能延遲約一分鐘。站台以資料夾名稱 `W3SVC{id}` 表示。
+The logs must be in W3C format with `sc-status` (and `time-taken` for response times). On first start the agent only
+notes the current end of each file; history is not imported, and later only complete new lines are counted. IIS buffers
+its log, so figures can be about a minute late. A site is shown by its folder name, `W3SVC{id}`.
 
-## 設定檔
+## Configuration file
 
-`%ProgramData%\NexusWatch\Agent\appsettings.json`（修改後重啟服務）：
+`%ProgramData%\NexusWatch\Agent\appsettings.json` (restart the service after changes):
 
-| `Agent:` 鍵 | 預設 | 說明 |
+| `Agent:` key | Default | Notes |
 |---|---|---|
-| ServerUrl | | 必須 https（loopback 除外） |
-| CollectionIntervalSeconds | 30 | UI 的 Agent Policy 可覆蓋（5–3600） |
-| BufferMaxBatches / BufferMaxMegabytes | 2880 / 100 | 離線緩衝上限 |
+| ServerUrl | | Must be https (except loopback) |
+| CollectionIntervalSeconds | 30 | The agent policy in the web interface overrides it (5–3600) |
+| BufferMaxBatches / BufferMaxMegabytes | 2880 / 100 | Limits of the offline buffer |
 | CollectorTimeoutSeconds | 30 | |
-| WatchedServices | [] | 與 UI 勾選的服務聯集 |
+| WatchedServices | [] | Combined with the services selected in the web interface |
 | CollectProcesses / CollectEvents | true | |
 | Iis:Enabled / Iis:LogDirectories | true / [] | |
 | HyperVEnabled | true | |
-| ClientCertificatePath | | 見 SECURITY.md |
+| ClientCertificatePath | | See [SECURITY](SECURITY.md) |
 
-識別資料以 DPAPI 綁定服務帳號；**換服務帳號後必須重新註冊**。
+The agent's identity is protected with DPAPI for the service account: **after changing the account, enroll again**.
 
-## 安裝後檢查
+## Checks after installation
 
-1. `Get-Service NexusWatchAgent` 為 Running；`(Get-CimInstance Win32_Service -Filter "Name='NexusWatchAgent'").StartName` 為虛擬帳號。
-2. UI 顯示 Online；逐一檢查 collector 狀態與診斷。
-3. 重開機後服務自動啟動（確認 DPAPI 身分可讀回、不需重新註冊）。
-4. 比對工作管理員 / `Get-Volume` 的 CPU、記憶體、磁碟。
-5. IIS：停止一個**測試**集區與網站，確認告警觸發，啟動後解除。
-6. 斷網數分鐘後恢復，確認缺口補齊、`dropped` 為 0。
+1. `Get-Service NexusWatchAgent` shows *Running*, and
+   `(Get-CimInstance Win32_Service -Filter "Name='NexusWatchAgent'").StartName` is the virtual account.
+2. The web interface shows *Online*; check each collector's state and diagnostic.
+3. After a reboot the service starts by itself (the identity can be read back, with no new enrollment).
+4. Compare CPU, memory and disk with Task Manager and `Get-Volume`.
+5. IIS: stop a **test** pool and website, confirm the alerts, then start them and confirm they resolve.
+6. Disconnect the network for a few minutes; confirm the gap is filled afterwards and `dropped` is 0.
 
-## 疑難排解
+## Troubleshooting
 
-事件檢視器 → Windows 記錄 → 應用程式。`Registration failed`：token 過期或已用過。`credential rejected`：Agent 已被撤銷。
+Event Viewer → Windows Logs → Application. `Registration failed`: the token expired or was already used.
+`The server rejected this agent's credential`: the agent was revoked.

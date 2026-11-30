@@ -7,34 +7,25 @@ and application services. Every figure shown is actually collected. A metric tha
 a state and a reason; it is never shown as 0 or filled with sample data.
 
 > Some features have not been verified on physical equipment or with administrator rights; see
-> [Known limitations](docs/KNOWN_LIMITATIONS.md). The documents under `docs/` are written in Traditional Chinese.
+> [Known limitations](docs/KNOWN_LIMITATIONS.md).
 
 **New here?** Follow [Getting started](#getting-started-from-launch-to-seeing-this-computer).
 
 ## Getting started: from launch to seeing this computer
 
-NexusWatch has two programs, and **both must be running** before the dashboard shows data about a computer:
+Double-clicking the standalone program starts the server, the database, the dashboard and **an agent that monitors this
+computer**. Nothing else needs to be installed or enrolled. (The macOS builds have no agent; they are the server only.)
 
+### Step 1: Get the program
+
+You need `publish\release\NexusWatch-1.0.0-win-x64.exe`. If it is missing, build it from the project folder (the build
+computer needs the .NET SDK 10 or later and Node.js 22). Build again after changing the source code.
+
+```powershell
+dotnet run scripts/package.cs
 ```
-Agent (on the monitored computer) ──sends data──▶ Server (standalone exe: API, database, dashboard) ◀── browser
-```
 
-The standalone exe is **the server only; it has no agent**. If you start nothing else, no computer appears.
-These steps run the server and monitor the same Windows computer. Run the commands in PowerShell.
-
-### Step 1: Get the programs
-
-You need two. Skip the build for a program that already exists (building needs the .NET SDK 10 or later and Node.js 22).
-Start in the project folder.
-
-| Program | Location | If it is missing, run |
-|---|---|---|
-| Server (standalone) | `publish\release\NexusWatch-1.0.0-win-x64.exe` | `dotnet run scripts/package.cs` |
-| Windows agent | `publish\agent-windows\NexusWatch.Agent.Windows.exe` | `powershell -ExecutionPolicy Bypass -File scripts\publish.ps1` |
-
-After changing the source code, run the matching build command again.
-
-### Step 2: Start the server
+### Step 2: Start it
 
 1. Double-click `NexusWatch-1.0.0-win-x64.exe`. A console window opens.
 2. **Only the first time**, it asks you to create the administrator:
@@ -42,93 +33,64 @@ After changing the source code, run the matching build command again.
    - Password: press Enter to generate one, or type your own twice (at least 12 characters with upper case, lower case
      and a digit). Nothing is shown while you type.
    - **A generated password is shown once: write it down now.** There is no password reset for the only administrator.
-3. It is ready when you see `NexusWatch is running: http://127.0.0.1:5180`. Note the address (another port is used if
-   5180 is busy).
-4. **Keep this window open.** Closing it stops the server.
+3. It is ready when you see `NexusWatch is running: http://127.0.0.1:5180` (another port is used if 5180 is busy). The
+   first time it also says `This computer is registered`.
+4. **Keep this window open.** Closing it stops monitoring.
 
-### Step 3: Sign in
+### Step 3: Sign in and look at the data
 
 The browser opens by itself (otherwise type the address above). Sign in with the account from step 2.
-**EN / 中文** at the top right changes the language. There are no devices yet; that is expected.
-
-### Step 4: Create an enrollment token
-
-1. Choose **Agent Management** in the left menu.
-2. Click **Enroll an agent** at the top right.
-3. Enter any **Description** (for example "My computer"), keep 24 valid hours, leave *Attach to an existing device*
-   empty, and click **Save**.
-4. Copy the **token**. It is shown once and works for one agent; if you lose it, create another.
-
-### Step 5: Start the agent on this computer
-
-Open **a second** PowerShell window (administrator rights are not needed) and run this from the project folder:
-
-```powershell
-cd publish\agent-windows
-$env:Agent__ServerUrl = "http://127.0.0.1:5180"                      # the address shown in step 2
-$env:Agent__StateDirectory = "$env:LOCALAPPDATA\NexusWatch\Agent"    # the agent's identity and buffer
-$env:Agent__EnrollmentToken = Read-Host "Paste the enrollment token"
-.\NexusWatch.Agent.Windows.exe
-```
-
-**Type the commands as written; do not put the token inside them.** The text in quotes after `Read-Host` is only the
-prompt. When `Paste the enrollment token:` appears, paste the token **after the colon** and press Enter. Run the lines one
-at a time, so that a following command is not taken as the token.
-
-`Registered as agent …` means it worked. **Keep this window open too.**
-If you see `The enrollment token is invalid, expired or already used`, press Ctrl+C, then run the `Read-Host` line and
-the exe again.
-
-### Step 6: Look at the data
-
-Wait about a minute (data is collected every 30 seconds by default).
+**EN / 中文** at the top right changes the language. This computer's data appears within about a minute.
 
 | To see | Left menu |
 |---|---|
 | Overall status, CPU / memory / disk use, trends, database status | **Overview** |
-| One computer in detail: processes, events, collector status | **Servers** → click the computer's name |
+| This computer in detail: processes, events, collector status | **Servers** → click the computer's name |
 | Whether the agent is online | **Agent Management** |
 | Disk use | **Disk Monitoring** |
 | Windows services (turn on a service's *Watch* switch to record availability and raise alerts) | **Services** |
 | Alerts | **Alert Center** (change thresholds in **Settings → Alert rules**) |
 
-Some pages are empty for good reason: **IIS Monitoring** needs IIS on the computer (see the
-[Windows agent guide](docs/WINDOWS_AGENT_GUIDE.md)); **Virtual Machines** needs Hyper-V or a vSphere connection added on
-that page; **Capacity Planning** forecasts need several days of data.
+Some pages are empty for good reason: **IIS Monitoring** needs IIS on the computer, and complete data also needs
+[permissions](#fixing-missing-permissions); **Virtual Machines** needs Hyper-V or a vSphere connection added on that
+page; **Capacity Planning** forecasts need several days of data.
 
-### Step 7: Stop, and start again later
+### Step 4: Stop, and start again later
 
-- **Stop:** press Ctrl+C in the agent window and in the server window (or close them). Nothing is collected while
-  stopped.
-- **Start again:** double-click the server exe (it does not ask for an account again), then start the agent from
-  PowerShell. **No new token is needed:**
+- **Stop:** press Ctrl+C in the window, or close it. Nothing is collected while stopped.
+- **Start again:** double-click the same exe. It does not ask for an account again, and the agent keeps its identity.
+  The program does not start with Windows.
+- **To not monitor this computer** (server only), run `.\NexusWatch-1.0.0-win-x64.exe --no-agent` in PowerShell.
 
-```powershell
-cd publish\agent-windows
-$env:Agent__ServerUrl = "http://127.0.0.1:5180"
-$env:Agent__StateDirectory = "$env:LOCALAPPDATA\NexusWatch\Agent"
-.\NexusWatch.Agent.Windows.exe
-```
+### Did you start an agent by hand before? (read when upgrading)
 
-Neither window starts with Windows. The agent can be installed as a Windows service with
-`Install-NexusWatchAgent.ps1` (needs administrator rights; **this install script has never been run for real**), as
-described in the [Windows agent guide](docs/WINDOWS_AGENT_GUIDE.md). The standalone server has no service mode.
+If this computer was enrolled following the earlier steps, the window says that this computer *already has an agent that
+was set up separately*, and **the built-in agent is not started**. This avoids reporting one computer twice. To let the
+standalone program monitor it, do this once:
+
+1. Stop the agent you started by hand (Ctrl+C in its window).
+2. Start the standalone program and sign in.
+3. In **Agent Management** find the old agent and click **Revoke**.
+4. Stop the standalone program and start it again.
+
+The built-in agent reuses the same device, so its history continues. The old identity folder
+`%LOCALAPPDATA%\NexusWatch\Agent` is no longer used and can be deleted.
 
 ### When no data appears
 
 | Symptom | What to do |
 |---|---|
-| The web page does not open | Check that the server window is open and use the address it shows |
-| The device list is empty | The agent is not running or has not registered; read the messages in its window |
-| `Registration failed` | Check `Agent__ServerUrl` and that the server is running; create a new token if it expired or was used. Stop and restart the agent after a change |
-| `The server rejected this agent's credential` | The agent was revoked, or you recreated the server's data. Stop the agent, delete `%LOCALAPPDATA%\NexusWatch\Agent`, and repeat from step 4 |
-| The device is *Offline* | The agent has stopped; start it again |
+| The web page does not open | Check that the standalone window is open and use the address it shows |
+| The device list is empty | Read the messages in the window, and `logs\agent.log` and `logs\agent-setup.log` in the data folder (see [Data, backup and upgrades](#data-backup-and-upgrades)) |
+| *This computer already has an agent that was set up separately* | See the section above |
+| *The server refuses the local agent* | The built-in agent was revoked, or the database was changed. Stop the program, delete the `agent` folder in the data folder, and start again |
+| The device is *Offline* | The program is stopped, or the agent ended unexpectedly (the window says so). Start it again |
 | A metric shows "—" | It cannot be obtained. See *Collector status* on the device page; for permissions see [Fixing missing permissions](#fixing-missing-permissions) |
 
 ### Fixing missing permissions
 
-An agent started from a normal PowerShell window has no administrator rights, **even if your account is an
-administrator**, unless you chose *Run as administrator*. Most data is unaffected. These show *Partial*,
+The built-in agent runs with the same rights as the standalone program. Started by double-click it has **no
+administrator rights, even if your account is an administrator.** Most data is unaffected. These show *Partial*,
 *PermissionDenied* or "—":
 
 | What you see | Reason | What it needs |
@@ -141,27 +103,27 @@ administrator**, unless you chose *Run as administrator*. Most data is unaffecte
 You can leave this alone if you do not need the data. To know only whether a website works, add an **HTTP availability
 check** (see *Monitoring other things* below); it needs no extra rights.
 
-#### Option A: run the agent as administrator (simplest for a local trial)
+Running the whole standalone program as administrator is not recommended: the web server would get those rights too,
+and that way of running it has not been tested.
 
-No folder permissions change, and it ends when you close the window. The cost is that the agent holds full administrator
-rights while running (it only reads). Not recommended for long-term production use.
+#### Option A: run only the agent as administrator (local trial)
 
-1. Press **Ctrl+C** in the current agent window. Run only one agent at a time.
-2. Find PowerShell in the Start menu, right-click, **Run as administrator** (with the same Windows account).
-3. Run the following. The new window has none of the earlier settings and does not start in the project folder, so use
-   your own path:
+Start the standalone program as usual but without its agent, and run an agent with **the same identity** as
+administrator. No folder permissions change. The agent holds full administrator rights while running (it only reads);
+not recommended for long-term production use. **This has not been tested with administrator rights.** Start the program
+normally once first, so that this computer is registered.
+
+1. Stop the standalone program. In a normal PowerShell, in the folder of the exe, run
+   `.\NexusWatch-1.0.0-win-x64.exe --no-agent`.
+2. Find PowerShell in the Start menu, right-click, **Run as administrator** (with the same Windows account), and run:
 
 ```powershell
-cd "<project folder>\publish\agent-windows"
-$env:Agent__ServerUrl = "http://127.0.0.1:5180"
-$env:Agent__StateDirectory = "$env:LOCALAPPDATA\NexusWatch\Agent"
+$data = "$env:LOCALAPPDATA\NexusWatch\Standalone"
+$env:Agent__ServerUrl = "http://127.0.0.1:5180"                 # the address the standalone program shows
+$env:Agent__StateDirectory = "$data\agent"                      # the built-in agent's identity; no token needed
 $env:Agent__Iis__LogDirectories__0 = "$env:SystemDrive\inetpub\logs\LogFiles"   # only to analyse IIS logs
-.\NexusWatch.Agent.Windows.exe
+& (Get-Item "$data\app\*\agent\NexusWatch.Agent.Windows.exe").FullName
 ```
-
-The same account keeps the existing identity, so **no new token is needed**. If Windows asks for the password of a
-*different* administrator account, the identity cannot be reused: revoke the old agent in **Agent Management** and enroll
-again (steps 4 and 5).
 
 Refresh **IIS Monitoring** after about a minute. Log analysis counts only requests **added after it was turned on**; old
 lines are not imported, nothing appears without traffic, and IIS may write its log about a minute late. If you moved the
@@ -171,19 +133,23 @@ log folder, use its real path.
 
 The service runs under a low-privilege account of its own, and the install script grants read access to just the IIS
 configuration and log folders, which suits long-term use. Limits: **this script has never been run for real**, and
-website runtime state may still be unreadable. Because the account differs, first revoke the console-mode agent and
-create a new token. See the [Windows agent guide](docs/WINDOWS_AGENT_GUIDE.md).
+website runtime state may still be unreadable. Steps: revoke the built-in agent in **Agent Management** → stop the
+program and delete the `agent` folder in the data folder → start with `--no-agent` → create a token (choose this
+computer under *Attach to an existing device* to keep its history) → install following the
+[Windows agent guide](docs/WINDOWS_AGENT_GUIDE.md) (build the package with `scripts\publish.ps1` first). From then on,
+double-click as usual: the program sees that this computer has an agent and does not start its own.
 
-Permanently granting your everyday account read access to the IIS configuration folder is not recommended: any program
-you run could then read it.
+If the built-in agent only needs to analyse a log folder that normal rights can read, add
+`Agent__Iis__LogDirectories__0=<folder>` to [`server.env`](#settings-serverenv). Permanently granting your everyday
+account read access to the IIS configuration folder is not recommended.
 
 ### Monitoring other things
 
 - **Checks without an agent** (websites, ports, ping, DNS, SQL Server): first **Servers → Add device**, then
   **Network Monitoring → Availability checks → Add check**. Use the **SNMP devices** tab there for network equipment.
-- **Other computers:** each needs an agent, and the standalone server accepts only local connections by default, so set
-  up HTTPS with [`server.env`](#settings-serverenv) first (connections between two computers have not been tested). For
-  Linux see the [Linux agent guide](docs/LINUX_AGENT_GUIDE.md).
+- **Other computers:** each needs [an agent](#adding-agents-on-other-computers), and the standalone server accepts only
+  local connections by default, so set up HTTPS with [`server.env`](#settings-serverenv) first (connections between two
+  computers have not been tested).
 
 ## Features
 
@@ -210,13 +176,13 @@ Monitoring is read-only: NexusWatch never starts, stops or changes anything on a
 | Web interface | `web/` | React 19, TypeScript, Vite, Ant Design 6, ECharts |
 | Windows agent | `src/NexusWatch.Agent.Windows` | Windows Service |
 | Linux agent | `src/NexusWatch.Agent.Linux` | systemd |
-| Standalone one-click program | `src/NexusWatch.Launcher` | .NET 10, bundled PostgreSQL 17 |
+| Standalone one-click program | `src/NexusWatch.Launcher` | .NET 10; bundles the server, a local agent and PostgreSQL 17 |
 | Database | PostgreSQL 17 | |
 
 ## One-click standalone program
 
-One file that contains the server, the web interface, the .NET runtime and PostgreSQL. The computer that runs it needs
-no .NET, Node.js, Docker or database installation.
+One file that contains the server, the web interface, the .NET runtime, PostgreSQL and, except on macOS, an agent that
+monitors the computer. The computer that runs it needs no .NET, Node.js, Docker or database installation.
 
 ### 1. Build the package
 
@@ -232,13 +198,13 @@ dotnet run scripts/package.cs -- win-x64 --skip-web   # reuse the web interface 
 
 The results and `SHA256SUMS.txt` are in `publish/release/`:
 
-| Platform | File | Size (about) | Tested |
-|---|---|---|---|
-| Windows x64 | `NexusWatch-1.0.0-win-x64.exe` | 100 MB | Run on Windows 11 |
-| Linux x64 | `NexusWatch-1.0.0-linux-x64.tar.gz` | 80 MB | Run on Debian 12 without .NET |
-| Linux ARM64 | `NexusWatch-1.0.0-linux-arm64.tar.gz` | 80 MB | Run under emulation, **not on ARM hardware** |
-| macOS Apple silicon | `NexusWatch-1.0.0-osx-arm64.tar.gz` | 165 MB | Built only, **never run** |
-| macOS Intel | `NexusWatch-1.0.0-osx-x64.tar.gz` | 170 MB | Built only, **never run** |
+| Platform | File | Size (about) | Built-in agent | Tested |
+|---|---|---|---|---|
+| Windows x64 | `NexusWatch-1.0.0-win-x64.exe` | 135 MB | Yes | Run on Windows 11 |
+| Linux x64 | `NexusWatch-1.0.0-linux-x64.tar.gz` | 116 MB | Yes | Run in a Debian 12 container without .NET (no systemd) |
+| Linux ARM64 | `NexusWatch-1.0.0-linux-arm64.tar.gz` | 110 MB | Yes | Run under emulation, **not on ARM hardware** |
+| macOS Apple silicon | `NexusWatch-1.0.0-osx-arm64.tar.gz` | 165 MB | No | Built only, **never run** |
+| macOS Intel | `NexusWatch-1.0.0-osx-x64.tar.gz` | 170 MB | No | Built only, **never run** |
 
 ### 2. Start it
 
@@ -269,6 +235,7 @@ Starting it a second time just opens the running instance.
 | `--port 6000` | Web port. By default 5180, or the next free port if it is busy |
 | `--data-dir <folder>` | Where data is kept (or the `NEXUSWATCH_HOME` variable) |
 | `--no-browser` | Do not open the browser |
+| `--no-agent` | Do not monitor this computer; server only |
 | `--help` | Help. Messages follow the system language; `NEXUSWATCH_LANG=en` or `zh_TW` overrides it |
 
 For an unattended first start, set `NEXUSWATCH_ADMIN_EMAIL` and `NEXUSWATCH_ADMIN_PASSWORD`.
@@ -281,8 +248,9 @@ For an unattended first start, set `NEXUSWATCH_ADMIN_EMAIL` and `NEXUSWATCH_ADMI
 | Linux | `~/.local/share/NexusWatch/Standalone` |
 | macOS | `~/Library/Application Support/NexusWatch/Standalone` |
 
-It holds the database (`db`), encryption keys (`keys`), logs (`logs`), `settings.json` (which contains the password of
-the bundled database) and the unpacked program (`app`, about 200 MB, recreated when needed).
+It holds the database (`db`), encryption keys (`keys`), the built-in agent's identity and buffer (`agent`), logs
+(`logs`), `settings.json` (which contains the password of the bundled database) and the unpacked program (`app`,
+recreated when needed).
 
 - **Backup:** stop the program and copy the whole folder. On Windows the keys are tied to the computer, so stored
   SNMP, hypervisor and notification secrets cannot be read after moving the folder to another computer.
@@ -294,7 +262,8 @@ the bundled database) and the unpacked program (`app`, about 200 MB, recreated w
 
 By default only the same computer can connect. To change server settings, put `KEY=VALUE` lines in a file named
 `server.env` in the data folder (create the folder if it does not exist yet), then restart. Environment variables that
-are already set take precedence.
+are already set take precedence. Settings starting with `Agent__` apply to the built-in agent (key names are in the
+[Windows agent guide](docs/WINDOWS_AGENT_GUIDE.md#configuration-file)).
 
 Allow other computers (for example remote agents). This requires HTTPS with a certificate they trust:
 
@@ -319,7 +288,8 @@ listed in `.env.example`.
 
 ### Troubleshooting
 
-- Logs are in `logs/server.log` (previous run: `server.log.previous`) and `logs/postgres.log`.
+- Logs are in `logs/server.log` and `logs/agent.log` (the previous run's files end in `.previous`) and
+  `logs/postgres.log`; enrolling the built-in agent is logged in `logs/agent-setup.log`.
 - The first start logs **one** error, `An error occurred using the connection to database 'nexuswatch'`. This is the
   check made before the database exists; it is harmless if the program goes on to start.
 - Windows, "creating the database failed" mentioning a missing library: install the
@@ -360,18 +330,18 @@ dotnet NexusWatch.Server.dll create-admin admin@corp.example   # prompts for the
 Passwords need at least 12 characters with upper case, lower case and a digit. Remove the bootstrap password from the
 configuration after the first sign-in.
 
-## Adding an agent
+## Adding agents on other computers
 
-The standalone program does not include an agent. To collect data from a computer, including the one running the
-server, add one. [Getting started](#getting-started-from-launch-to-seeing-this-computer) walks through monitoring the
-same computer. For a proper installation:
+The standalone program automatically monitors only the computer it runs on. To collect data from other computers (or
+when using Docker Compose or a production server):
 
 1. In the UI open **Agent Management → Enroll an agent** and copy the one-time token (it is shown once).
 2. Build the packages: `powershell -File scripts\publish.ps1`
 3. Install by following the [Windows agent guide](docs/WINDOWS_AGENT_GUIDE.md) or the
    [Linux agent guide](docs/LINUX_AGENT_GUIDE.md).
 
-## Documentation (Traditional Chinese)
+## Documentation
 
+Each document is available in English and Traditional Chinese; switch at the top of the page.
 [Deployment](docs/DEPLOYMENT_GUIDE.md) · [Windows agent](docs/WINDOWS_AGENT_GUIDE.md) ·
 [Linux agent](docs/LINUX_AGENT_GUIDE.md) · [Security](docs/SECURITY.md) · [Known limitations](docs/KNOWN_LIMITATIONS.md)

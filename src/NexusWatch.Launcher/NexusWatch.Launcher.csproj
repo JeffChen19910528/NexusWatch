@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The one-click executable. It references no other project: the server is a child process configured through
-    environment variables. scripts/package.cs publishes this with -p:PayloadDirectory=... to embed the server and
+    The one-click executable. It references no other project: the server and the agent are child processes configured
+    through environment variables. scripts/package.cs publishes this with -p:PayloadDirectory=... to embed them and
     PostgreSQL; without a payload the program only reports that it was not packaged.
   -->
   <PropertyGroup>
@@ -20,6 +20,8 @@
     <EmbeddedResource Include="$(PayloadDirectory)/server.zip" LogicalName="payload.server.zip" />
     <EmbeddedResource Include="$(PayloadDirectory)/postgres.tar.gz" LogicalName="payload.postgres.tar.gz" />
     <EmbeddedResource Include="$(PayloadDirectory)/payload.id" LogicalName="payload.id" />
+    <!-- Absent on macOS, for which there is no agent. -->
+    <EmbeddedResource Include="$(PayloadDirectory)/agent.zip" LogicalName="payload.agent.zip" Condition="Exists('$(PayloadDirectory)/agent.zip')" />
   </ItemGroup>
 
   <ItemGroup>

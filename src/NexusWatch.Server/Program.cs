@@ -34,6 +34,7 @@ builder.Services.AddNexusServices();
 builder.Services.AddNexusWorkersAndHealth(config);
 
 var app = builder.Build();
+if (await app.RunLocalAgentCommandAsync(args)) return;
 if (await app.InitializeDatabaseAsync(args)) return;
 
 app.UseNexusPipeline();

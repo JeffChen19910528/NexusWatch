@@ -24,6 +24,8 @@ public class CommandLineTests
         var arguments = LauncherArguments.Parse([], NoEnvironment);
         Assert.Equal(Command.Start, arguments.Command);
         Assert.True(arguments.OpenBrowser);
+        Assert.True(arguments.RunAgent);
+        Assert.False(LauncherArguments.Parse(["--no-agent"], NoEnvironment).RunAgent);
         Assert.Null(arguments.Port);
         Assert.True(Path.IsPathFullyQualified(arguments.DataDirectory));
     }
@@ -170,6 +172,59 @@ public class ServerConfigurationTests
         Assert.Equal(expected, ServerConfiguration.BrowseUrl(urls));
 }
 
+public class LocalAgentTests
+{
+    private static readonly DataLayout Layout = new(Path.Combine(Path.GetTempPath(), "nw-agent"));
+
+    [Fact]
+    public void The_agent_gets_its_own_settings_but_no_server_secrets()
+    {
+        var server = new Dictionary<string, string>
+        {
+            ["PATH"] = "kept", ["Agent__Iis__LogDirectories__0"] = "logs", ["Agent__StateDirectory"] = "elsewhere",
+            ["Agent__EnrollmentToken"] = "left-in-the-shell", ["ConnectionStrings__Database"] = "Password=db-secret",
+            ["Bootstrap__AdminPassword"] = "admin-secret", ["Smtp__Password"] = "smtp-secret",
+            ["ASPNETCORE_Kestrel__Certificates__Default__Password"] = "certificate-secret",
+            ["DataProtection__KeyDirectory"] = "keys", ["Security__RequireHttps"] = "false",
+        };
+
+        var agent = LocalAgent.BuildEnvironment(server, Layout, "http://127.0.0.1:5180");
+
+        Assert.Equal("kept", agent["PATH"]);
+        Assert.Equal("logs", agent["Agent__Iis__LogDirectories__0"]);
+        Assert.Equal("http://127.0.0.1:5180", agent["Agent__ServerUrl"]);
+        Assert.Equal(Layout.Agent, agent["Agent__StateDirectory"]);
+        Assert.Equal(Layout.AgentTokenFile, agent["Agent__EnrollmentTokenFile"]);
+        Assert.StartsWith(Layout.Agent, agent["NEXUSWATCH_AGENT_CONFIG"]);
+        Assert.False(agent.ContainsKey("Agent__EnrollmentToken"));
+        Assert.DoesNotContain(agent.Values, v => v.Contains("secret"));
+        Assert.DoesNotContain(agent.Keys, k => k.StartsWith("DataProtection__") || k.StartsWith("Security__"));
+    }
+
+    [Fact]
+    public void The_server_address_for_the_agent_can_be_set()
+    {
+        var chosen = new Dictionary<string, string> { ["Agent__ServerUrl"] = "https://monitor.corp.example:8443" };
+        Assert.Equal("https://monitor.corp.example:8443",
+            LocalAgent.BuildEnvironment(chosen, Layout, "https://localhost:8443")["Agent__ServerUrl"]);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:5180", "http://127.0.0.1:5180")]
+    [InlineData("https://0.0.0.0:8443;http://127.0.0.1:5180", "http://127.0.0.1:5180")]
+    [InlineData("https://0.0.0.0:8443", "https://localhost:8443")]
+    public void The_agent_prefers_plain_http_on_this_computer(string urls, string expected) =>
+        Assert.Equal(expected, LocalAgent.ServerAddress(urls));
+
+    [Fact]
+    public void A_running_state_without_an_agent_from_an_older_version_is_still_readable()
+    {
+        using var scratch = new Scratch();
+        File.WriteAllText(scratch.File("run.json"), """{ "Url": "http://127.0.0.1:5180", "ServerProcessId": 7 }""");
+        Assert.Equal(new RunState("http://127.0.0.1:5180", 7), RunState.Read(scratch.File("run.json")));
+    }
+}
+
 public class DataTests
 {
     [Fact]
@@ -231,7 +286,7 @@ public class DataTests
         Directory.CreateDirectory(layout.Database);
         var main = Path.Combine(layout.Database, "postgresql.conf");
         File.WriteAllText(main, "max_connections = 100\n");
-        var database = new BundledDatabase(new ProgramFiles("server", "bin"), layout);
+        var database = new BundledDatabase(new ProgramFiles("server", "bin", "agent"), layout);
 
         database.Configure(6001);
         database.Configure(6002);
@@ -251,7 +306,7 @@ public class DataTests
         File.WriteAllText(Path.Combine(layout.Database, "keep.txt"), "mine");
 
         await Assert.ThrowsAsync<LauncherException>(() =>
-            new BundledDatabase(new ProgramFiles("server", "bin"), layout).InitializeAsync("x", CancellationToken.None));
+            new BundledDatabase(new ProgramFiles("server", "bin", "agent"), layout).InitializeAsync("x", CancellationToken.None));
 
         Assert.Equal("mine", File.ReadAllText(Path.Combine(layout.Database, "keep.txt")));
     }
@@ -260,16 +315,16 @@ public class DataTests
     public void A_leftover_process_is_only_recognised_inside_the_program_folder()
     {
         var app = Path.Combine(Path.GetTempPath(), "nw", "app");
-        Assert.True(ServerProcess.IsInside(Path.Combine(app, "id", "server", "x"), app));
-        Assert.False(ServerProcess.IsInside(Path.Combine(app + "-other", "x"), app));
-        Assert.False(ServerProcess.IsInside(Path.Combine(app, "..", "x"), app));
-        Assert.False(ServerProcess.KillLeftover(Environment.ProcessId, app));
+        Assert.True(ChildProcess.IsInside(Path.Combine(app, "id", "server", "x"), app));
+        Assert.False(ChildProcess.IsInside(Path.Combine(app + "-other", "x"), app));
+        Assert.False(ChildProcess.IsInside(Path.Combine(app, "..", "x"), app));
+        Assert.False(ChildProcess.KillLeftover(Environment.ProcessId, app));
     }
 }
 
 public class PayloadTests
 {
-    private static Func<string, Stream?> FakePayload(string id)
+    private static Func<string, Stream?> FakePayload(string id, bool withAgent = false)
     {
         var zip = new MemoryStream();
         using (var archive = new ZipArchive(zip, ZipArchiveMode.Create, leaveOpen: true))
@@ -283,6 +338,14 @@ public class PayloadTests
         {
             ["payload.id"] = Encoding.UTF8.GetBytes(id), ["payload.server.zip"] = zip.ToArray(), ["payload.postgres.tar.gz"] = tar.ToArray(),
         };
+        if (withAgent)
+        {
+            var agent = new MemoryStream();
+            using (var archive = new ZipArchive(agent, ZipArchiveMode.Create, leaveOpen: true))
+                foreach (var name in new[] { "NexusWatch.Agent.Windows.exe", "NexusWatch.Agent.Linux" })
+                    archive.CreateEntry(name);
+            parts["payload.agent.zip"] = agent.ToArray();
+        }
         return name => parts.TryGetValue(name, out var bytes) ? new MemoryStream(bytes) : null;
     }
 
@@ -301,6 +364,20 @@ public class PayloadTests
         Assert.Equal(2, unpacked);
         Assert.False(Directory.Exists(first.ServerDirectory));
         Assert.True(Directory.Exists(second.ServerDirectory));
+    }
+
+    [Fact]
+    public void The_agent_is_unpacked_when_the_package_has_one()
+    {
+        using var scratch = new Scratch();
+        Assert.Null(Payload.Extract(scratch.Path, FakePayload("none")).AgentExecutable);
+
+        var executable = Payload.Extract(scratch.Path, FakePayload("with", withAgent: true)).AgentExecutable;
+
+        // The fake package has no macOS program, like a real macOS package.
+        Assert.Equal(OperatingSystem.IsMacOS(), executable is null);
+        if (!OperatingSystem.IsWindows() && executable is not null)
+            Assert.True(File.GetUnixFileMode(executable).HasFlag(UnixFileMode.UserExecute));
     }
 
     [Fact]

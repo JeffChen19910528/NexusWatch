@@ -4,8 +4,18 @@ using System.Reflection;
 
 namespace NexusWatch.Launcher;
 
-internal sealed record ProgramFiles(string ServerDirectory, string PostgresBin)
+internal sealed record ProgramFiles(string ServerDirectory, string PostgresBin, string AgentDirectory)
 {
+    /// <summary>Null when the package has no agent for this system (macOS).</summary>
+    public string? AgentExecutable
+    {
+        get
+        {
+            var name = OperatingSystem.IsWindows() ? "NexusWatch.Agent.Windows" : "NexusWatch.Agent.Linux";
+            var path = Path.Combine(AgentDirectory, Executable(name));
+            return File.Exists(path) ? path : null;
+        }
+    }
     public string ServerExecutable => Path.Combine(ServerDirectory, Executable("NexusWatch.Server"));
     public string PostgresTool(string name) => Path.Combine(PostgresBin, Executable(name));
     /// <summary>initdb's input files; the folder differs between platforms.</summary>
@@ -15,7 +25,7 @@ internal sealed record ProgramFiles(string ServerDirectory, string PostgresBin)
     private static string Executable(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
 }
 
-/// <summary>Unpacks the embedded server and database into a folder named after the payload's content hash.</summary>
+/// <summary>Unpacks the embedded server, agent and database into a folder named after the payload's content hash.</summary>
 internal static class Payload
 {
     public static ProgramFiles Extract(string appDirectory, Func<string, Stream?>? open = null, Action? extracting = null)
@@ -36,6 +46,8 @@ internal static class Payload
             if (Directory.Exists(partial)) Directory.Delete(partial, recursive: true);
             using (var server = Required(open, "payload.server.zip"))
                 ZipFile.ExtractToDirectory(server, Path.Combine(partial, "server"));
+            using (var agent = open("payload.agent.zip"))
+                if (agent is not null) ZipFile.ExtractToDirectory(agent, Path.Combine(partial, "agent"));
             var postgres = Directory.CreateDirectory(Path.Combine(partial, "pgsql")).FullName;
             using (var archive = Required(open, "payload.postgres.tar.gz"))
             using (var gzip = new GZipStream(archive, CompressionMode.Decompress))
@@ -44,10 +56,13 @@ internal static class Payload
         }
         RemoveOtherVersions(appDirectory, target);
 
-        var files = new ProgramFiles(Path.Combine(target, "server"), Path.Combine(target, "pgsql", "bin"));
+        var files = new ProgramFiles(Path.Combine(target, "server"), Path.Combine(target, "pgsql", "bin"),
+            Path.Combine(target, "agent"));
         // Zip archives built on Windows carry no Unix permissions.
-        if (!OperatingSystem.IsWindows() && File.Exists(files.ServerExecutable))
-            File.SetUnixFileMode(files.ServerExecutable, File.GetUnixFileMode(files.ServerExecutable) | UnixFileMode.UserExecute);
+        if (!OperatingSystem.IsWindows())
+            foreach (var executable in new[] { files.ServerExecutable, files.AgentExecutable })
+                if (executable is not null && File.Exists(executable))
+                    File.SetUnixFileMode(executable, File.GetUnixFileMode(executable) | UnixFileMode.UserExecute);
         return files;
     }
 

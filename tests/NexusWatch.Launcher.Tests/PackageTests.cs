@@ -45,6 +45,12 @@ public sealed class PackageTests(ITestOutputHelper output) : IDisposable
             using var page = await client.GetAsync("/");
             Assert.Contains("<title>NexusWatch</title>", await page.Content.ReadAsStringAsync());
             await PostAsync(client, "/api/v1/groups", new { name = "kept-across-restarts" });
+            if (HasAgent) await WaitForThisComputerAsync(client, DateTimeOffset.MinValue);
+        }
+        if (HasAgent)
+        {
+            Assert.True(File.Exists(Path.Combine(_home, "agent", "identity.dat")));
+            Assert.False(File.Exists(Path.Combine(_home, "agent", "enroll.token")), "The used enrollment token was left behind.");
         }
 
         // A second launch reports the running instance instead of starting another.
@@ -57,8 +63,11 @@ public sealed class PackageTests(ITestOutputHelper output) : IDisposable
         await StopAndWaitAsync(first);
 
         // Second start: no administrator is needed and the data is still there.
+        var restarted = DateTimeOffset.UtcNow;
         var second = Start(withAdministrator: false);
         url = await WaitForUrlAsync(second);
+        // The same agent carries on; it is not enrolled a second time.
+        if (HasAgent) using (var client = await SignInAsync(url)) await WaitForThisComputerAsync(client, restarted);
         using (var client = await SignInAsync(url)) Assert.Contains("kept-across-restarts", await client.GetStringAsync("/api/v1/groups"));
 
         // The launcher is killed. The next start must clear what it left behind.
@@ -68,12 +77,58 @@ public sealed class PackageTests(ITestOutputHelper output) : IDisposable
         var third = Start(withAdministrator: false);
         url = await WaitForUrlAsync(third);
         using (var client = await SignInAsync(url)) Assert.Contains("kept-across-restarts", await client.GetStringAsync("/api/v1/groups"));
+        if (HasAgent) using (var client = await SignInAsync(url)) await WaitForThisComputerAsync(client, DateTimeOffset.UtcNow);
         await StopAndWaitAsync(third);
+        Assert.Empty(ProcessesInside(Path.Combine(_home, "app")));
 
         Assert.Equal(3, (await RunAsync("status")).ExitCode);
         await Assert.ThrowsAsync<HttpRequestException>(() => new HttpClient().GetAsync(url + "/health/live"));
         // A clean database shutdown removes its process id file.
         Assert.False(File.Exists(Path.Combine(_home, "db", "postmaster.pid")));
+    }
+
+    private static bool HasAgent => !OperatingSystem.IsMacOS();
+
+    /// <summary>Exactly one device and one agent, online, with metrics newer than <paramref name="since"/>.</summary>
+    private async Task WaitForThisComputerAsync(HttpClient client, DateTimeOffset since)
+    {
+        var watch = Stopwatch.StartNew();
+        var last = "";
+        while (watch.Elapsed < TimeSpan.FromMinutes(3))
+        {
+            last = await client.GetStringAsync("/api/v1/devices");
+            var devices = JsonDocument.Parse(last).RootElement;
+            if (devices.GetProperty("total").GetInt32() == 1)
+            {
+                var item = devices.GetProperty("items")[0];
+                if (item.GetProperty("device").GetProperty("status").GetString() == "Online"
+                    && item.GetProperty("memoryPercent").ValueKind == JsonValueKind.Number
+                    && item.GetProperty("metricsAt").GetDateTimeOffset() > since)
+                {
+                    var agents = JsonDocument.Parse(await client.GetStringAsync("/api/v1/agents")).RootElement;
+                    Assert.Equal(1, agents.GetProperty("total").GetInt32());
+                    output.WriteLine($"this computer reported after {watch.Elapsed.TotalSeconds:0.0}s");
+                    return;
+                }
+            }
+            await Task.Delay(1000);
+        }
+        throw new Xunit.Sdk.XunitException("The built-in agent did not report this computer: " + last);
+    }
+
+    private static List<string> ProcessesInside(string folder)
+    {
+        var found = new List<string>();
+        foreach (var process in System.Diagnostics.Process.GetProcesses())
+            using (process)
+            {
+                try
+                {
+                    if (process.MainModule?.FileName is { } path && ChildProcess.IsInside(path, folder)) found.Add(path);
+                }
+                catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            }
+        return found;
     }
 
     private sealed record Running(Process Process, List<string> Lines);
@@ -87,7 +142,7 @@ public sealed class PackageTests(ITestOutputHelper output) : IDisposable
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         foreach (var key in info.Environment.Keys.Where(k => k.StartsWith("NEXUSWATCH_") || k.StartsWith("ASPNETCORE_")
-                     || k.StartsWith("ConnectionStrings__")).ToList())
+                     || k.StartsWith("ConnectionStrings__") || k.StartsWith("Agent__")).ToList())
             info.Environment.Remove(key);
         info.Environment["NEXUSWATCH_HOME"] = _home;
         info.Environment["NEXUSWATCH_LANG"] = "en";

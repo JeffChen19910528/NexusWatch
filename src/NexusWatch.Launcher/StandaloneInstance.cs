@@ -30,7 +30,8 @@ internal sealed class StandaloneInstance(LauncherArguments arguments)
 
         var port = ChooseServerPort(settings, configuration);
         var databaseStarted = false;
-        ServerProcess? server = null;
+        ChildProcess? server = null;
+        LocalAgent? agent = null;
         try
         {
             string? connection = null;
@@ -62,7 +63,7 @@ internal sealed class StandaloneInstance(LauncherArguments arguments)
             });
             new RunState(null, server.Id).Write(_layout.RunState);
 
-            try { await server.WaitUntilReadyAsync(url, ReadyTimeout, ct); }
+            try { await ServerProcess.WaitUntilReadyAsync(server, url, ReadyTimeout, ct); }
             catch (LauncherException e)
             {
                 throw new LauncherException($"{e.Message}{Environment.NewLine}{ToolRunner.Tail(_layout.ServerLog)}{Environment.NewLine}" +
@@ -77,15 +78,26 @@ internal sealed class StandaloneInstance(LauncherArguments arguments)
                 settings.AdministratorCreated = true;
                 settings.Save(_layout.Settings);
             }
+            if (arguments.RunAgent)
+            {
+                agent = await LocalAgent.StartAsync(files, _layout, environment, environment["ASPNETCORE_URLS"], ct);
+                if (agent is not null) new RunState(url, server.Id, agent.Id).Write(_layout.RunState);
+            }
             ShowRunning(url);
             if (arguments.OpenBrowser) Browser.Open(url);
 
-            await WaitForStopAsync(server, ct);
+            await WaitForStopAsync(server, agent, ct);
             return 0;
         }
         finally
         {
             if (server is not null || databaseStarted) Say("Stopping...", "正在停止...");
+            // The agent first, so that it does not report to a server that is going away.
+            if (agent is not null)
+            {
+                await agent.StopAsync();
+                agent.Dispose();
+            }
             if (server is not null)
             {
                 await server.StopAsync(TimeSpan.FromSeconds(15));
@@ -163,7 +175,13 @@ internal sealed class StandaloneInstance(LauncherArguments arguments)
     private async Task<bool> CleanUpAfterCrashAsync(BundledDatabase? database, CancellationToken ct)
     {
         var cleaned = false;
-        if (RunState.Read(_layout.RunState)?.ServerProcessId is { } id && ServerProcess.KillLeftover(id, _layout.App))
+        var previous = RunState.Read(_layout.RunState);
+        if (previous?.AgentProcessId is { } agentId && ChildProcess.KillLeftover(agentId, _layout.App))
+        {
+            Say("Ended a local agent left over from an earlier run.", "已結束上次遺留的本機 Agent 行程。");
+            cleaned = true;
+        }
+        if (previous?.ServerProcessId is { } id && ChildProcess.KillLeftover(id, _layout.App))
         {
             Say("Ended a server left over from an earlier run.", "已結束上次遺留的伺服器行程。");
             cleaned = true;
@@ -195,12 +213,13 @@ internal sealed class StandaloneInstance(LauncherArguments arguments)
         return chosen;
     }
 
-    private async Task WaitForStopAsync(ServerProcess server, CancellationToken ct)
+    private async Task WaitForStopAsync(ChildProcess server, LocalAgent? agent, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             if (File.Exists(_layout.StopRequest)) return;
             await Task.WhenAny(server.Exited, Task.Delay(500, ct));
+            if (!ct.IsCancellationRequested && !server.HasExited) agent?.CheckStillRunning(_layout);
             if (!server.Exited.IsCompleted || ct.IsCancellationRequested) continue;
             // Ctrl+C reaches the child as well, so give our own signal a moment before calling this a crash.
             await Task.Delay(750, CancellationToken.None);

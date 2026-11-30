@@ -71,10 +71,24 @@ foreach (var rid in requested.Distinct())
     var serverZip = Path.Combine(payload, "server.zip");
     ZipFile.CreateFromDirectory(server, serverZip, CompressionLevel.SmallestSize, includeBaseDirectory: false);
 
+    // The agent that monitors the computer running the program. There is none for macOS.
+    var agentProject = rid.StartsWith("win", StringComparison.Ordinal) ? "src/NexusWatch.Agent.Windows"
+        : rid.StartsWith("linux", StringComparison.Ordinal) ? "src/NexusWatch.Agent.Linux" : null;
+    var agentZip = Path.Combine(payload, "agent.zip");
+    if (agentProject is not null)
+    {
+        var agent = Path.Combine(staging, "agent");
+        // EnableWindowsTargeting lets the Windows agent be built on Linux and macOS.
+        Publish(agentProject, rid, agent, "-p:EnableWindowsTargeting=true");
+        ZipFile.CreateFromDirectory(agent, agentZip, CompressionLevel.SmallestSize, includeBaseDirectory: false);
+    }
+
     var postgres = Path.Combine(payload, "postgres.tar.gz");
     await RepackPostgresAsync(rid, postgres, staging);
     // The id names the extraction folder, so any change in content is unpacked again.
-    File.WriteAllText(Path.Combine(payload, "payload.id"), $"{Version.Replace(".", "")}x{Hash(serverZip)[..12]}{Hash(postgres)[..8]}");
+    var agentHash = File.Exists(agentZip) ? Hash(agentZip)[..8] : "";
+    File.WriteAllText(Path.Combine(payload, "payload.id"),
+        $"{Version.Replace(".", "")}x{Hash(serverZip)[..12]}{Hash(postgres)[..8]}{agentHash}");
 
     var launcher = Path.Combine(staging, "launcher");
     Publish("src/NexusWatch.Launcher", rid, launcher,

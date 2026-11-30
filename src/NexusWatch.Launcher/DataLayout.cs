@@ -12,7 +12,15 @@ internal sealed record DataLayout(string Root)
     public string Database => Path.Combine(Root, "db");
     /// <summary>Keys that decrypt stored third-party secrets. Back up together with the database.</summary>
     public string Keys => Path.Combine(Root, "keys");
+    /// <summary>The bundled agent's identity, offline buffer and optional appsettings.json.</summary>
+    public string Agent => Path.Combine(Root, "agent");
+    /// <summary>Written by the agent once it has registered.</summary>
+    public string AgentIdentity => Path.Combine(Agent, "identity.dat");
+    public string AgentTokenFile => Path.Combine(Agent, "enroll.token");
     public string Logs => Path.Combine(Root, "logs");
+    public string AgentLog => Path.Combine(Logs, "agent.log");
+    /// <summary>Output of the server command that enrolls the bundled agent.</summary>
+    public string AgentSetupLog => Path.Combine(Logs, "agent-setup.log");
     public string ServerLog => Path.Combine(Logs, "server.log");
     public string DatabaseLog => Path.Combine(Logs, "postgres.log");
     public string Settings => Path.Combine(Root, "settings.json");
@@ -59,7 +67,7 @@ internal sealed class LauncherSettings
 }
 
 /// <summary>Written while running so that other invocations can find the instance and a crash can be cleaned up.</summary>
-internal sealed record RunState(string? Url, int? ServerProcessId)
+internal sealed record RunState(string? Url, int? ServerProcessId, int? AgentProcessId = null)
 {
     public static RunState? Read(string path)
     {
