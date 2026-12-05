@@ -12,10 +12,18 @@ public sealed class NotificationService(
     private const int MaxAttempts = 5;
     private const int MaxGroupSize = 50;
 
-    public async Task EnqueueAsync(Alert alert, NotificationKind kind, PlatformSettings settings, CancellationToken ct)
+    public async Task EnqueueAsync(IReadOnlyList<AlertChange> changes, PlatformSettings settings, CancellationToken ct)
+    {
+        if (!changes.Any(c => c.Notify is not null)) return;
+        // Read once for the whole set: an outage can change thousands of alerts in one evaluation.
+        var channels = await db.NotificationChannels.AsNoTracking().Where(c => c.Enabled).ToListAsync(ct);
+        foreach (var change in changes)
+            if (change.Notify is { } kind) Enqueue(change.Alert, kind, channels, settings);
+    }
+
+    private void Enqueue(Alert alert, NotificationKind kind, List<NotificationChannel> channels, PlatformSettings settings)
     {
         var now = clock.GetUtcNow();
-        var channels = await db.NotificationChannels.AsNoTracking().Where(c => c.Enabled).ToListAsync(ct);
         foreach (var channel in channels)
         {
             if (alert.Severity < channel.MinimumSeverity) continue;

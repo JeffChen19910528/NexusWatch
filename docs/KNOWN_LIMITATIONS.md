@@ -100,10 +100,12 @@
 
 ## Scale and availability
 
-- **No load or long-running (soak) tests.** Verified only with 2 agents and a few checks.
+- Load tested with up to 2000 **simulated** agents at a 30 s interval, with the load generator, server and PostgreSQL on
+  one computer. **No long-running (soak) test**, no test across a real network, and agentless checks were not load tested.
 - The server runs as a single instance, without high availability.
-- The alert engine queries rule by rule every 10 seconds; the capacity page loads the rollups of the period into memory
-  to aggregate them. Measure before monitoring many devices.
+- The capacity reports aggregate the whole period on each request: about 1 s with 6 million rollup rows.
+- An enrolled agent is not limited in how many distinct metric series it may create. A compromised host could inflate
+  the database; revoke its agent.
 
 ## Other
 

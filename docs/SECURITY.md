@@ -2,7 +2,8 @@
 
 **English** | [繁體中文](SECURITY.zh-TW.md)
 
-This version has not had a third-party security audit or penetration test.
+This version has not had a third-party security audit or penetration test. An internal scan and penetration test was
+run on 2026-12-05; see the [test report](TEST_REPORT.zh-TW.md) (Traditional Chinese).
 
 ## Users
 
@@ -21,7 +22,12 @@ This version has not had a third-party security audit or penetration test.
 - CORS allows no other origin by default (`Security:AllowedOrigins`).
 - Headers: CSP (scripts from the same origin only; styles need `unsafe-inline` because of the UI component library),
   `X-Frame-Options: DENY`, `nosniff`, `no-referrer`; API responses are `no-store`.
-- Rate limits: sign-in, registration, each agent, each IP address.
+- Rate limits: sign-in, registration, each agent credential, each IP address. Agent calls have their own per-address
+  budget (`RateLimits:AgentPerIpPerMinute`, default 30000) because many agents may share one NAT address; other requests
+  use `RateLimits:PerIpPerMinute` (default 3000).
+- The real-time hub accepts only its own origin or one in `Security:AllowedOrigins`. A user's open connections are closed
+  when the account is changed, the password changes or the user signs out. A reverse proxy must pass the original `Host`.
+- NUL characters are removed from request bodies and refused in query strings; unusable entries in agent data are dropped.
 - Input is validated with FluentValidation; database access uses EF Core and parameterised SQL; wildcards in search text
   are escaped.
 - HTTPS: `Security:RequireHttps` (true by default outside Development). API requests over HTTP are **refused** rather

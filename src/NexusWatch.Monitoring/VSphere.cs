@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
@@ -65,7 +66,13 @@ public sealed class VSphereProvider(Func<HypervisorConnection, HttpMessageHandle
 
     private static HttpMessageHandler DefaultHandler(HypervisorConnection connection)
     {
-        var handler = new SocketsHttpHandler { CookieContainer = new CookieContainer(), UseProxy = false };
+        // No redirects: a 307 would repeat the login, password included, against a host nobody configured.
+        var handler = new SocketsHttpHandler
+        {
+            CookieContainer = new CookieContainer(), UseProxy = false, AllowAutoRedirect = false,
+            ConnectCallback = async (context, token) => new NetworkStream(
+                await ProbeRunner.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, token), ownsSocket: true),
+        };
         var pinned = connection.CertificateThumbprint?.Replace(":", "").Trim();
         if (!string.IsNullOrEmpty(pinned))
         {

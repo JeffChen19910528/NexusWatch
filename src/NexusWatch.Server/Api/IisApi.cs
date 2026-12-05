@@ -56,6 +56,8 @@ public static class IisApi
         });
 
         iis.MapGet("/statistics", async (IisStatisticsQuery statistics, CancellationToken ct, Guid? deviceId, DateTimeOffset? from, DateTimeOffset? to) =>
-            Results.Ok(await statistics.GetAsync(deviceId, from, to, ct)));
+            TimeRange.IsPlausible(from) && TimeRange.IsPlausible(to)
+                ? Results.Ok(await statistics.GetAsync(deviceId, from, to, ct))
+                : EndpointExtensions.Invalid(TimeRange.Error));
     }
 }

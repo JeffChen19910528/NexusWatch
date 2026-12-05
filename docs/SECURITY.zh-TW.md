@@ -2,7 +2,7 @@
 
 [English](SECURITY.md) | **繁體中文**
 
-本版未經第三方安全稽核或滲透測試。
+本版未經第三方安全稽核或滲透測試。2026-12-05 做過一次內部弱掃與滲透測試，見[測試報告](TEST_REPORT.zh-TW.md)。
 
 ## 使用者
 
@@ -17,7 +17,11 @@
 - CSRF：所有以 cookie 驗證的非 GET API 需要 antiforgery token。
 - CORS 預設不開放任何其他來源（`Security:AllowedOrigins`）。
 - 標頭：CSP（script 僅同源；style 因 UI 元件庫需要 `unsafe-inline`）、`X-Frame-Options: DENY`、`nosniff`、`no-referrer`；API 回應 `no-store`。
-- 速率限制：登入、註冊、每個 Agent、每個 IP。
+- 速率限制：登入、註冊、每個 Agent 憑證、每個 IP。多個 Agent 可能共用一個 NAT 位址，因此 Agent 呼叫有獨立的每 IP 額度
+  （`RateLimits:AgentPerIpPerMinute`，預設 30000）；其他請求用 `RateLimits:PerIpPerMinute`（預設 3000）。
+- 即時推播 Hub 只接受同源或 `Security:AllowedOrigins` 列出的來源。帳號被修改、改密碼或登出時，該使用者既有連線會被切斷。
+  反向代理必須保留原始 `Host` 標頭。
+- 請求本文中的 NUL 字元會移除、查詢字串中的會拒絕；Agent 資料中無法使用的項目會丟棄。
 - 輸入驗證用 FluentValidation；資料庫存取為 EF Core 與參數化 SQL；搜尋字串中的萬用字元會跳脫。
 - HTTPS：`Security:RequireHttps`（非 Development 預設 true）。HTTP 的 API 請求直接**拒絕**而非轉址，並啟用 HSTS。
   試用用途的 Docker Compose 刻意關閉且只綁定 127.0.0.1。

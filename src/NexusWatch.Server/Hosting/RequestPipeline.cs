@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.HttpOverrides;
-using NexusWatch.Contracts;
 using NexusWatch.Server.Api;
 
 namespace NexusWatch.Server.Hosting;
@@ -15,6 +14,7 @@ public static class RequestPipeline
         app.UseExceptionHandler();
         if (requireHttps) app.UseHttpsOnly();
         app.UseSecurityHeaders();
+        app.UseInputGuards();
 
         app.UseDefaultFiles();
         app.UseStaticFiles();
@@ -65,18 +65,49 @@ public static class RequestPipeline
         headers.XFrameOptions = "DENY";
         headers["Referrer-Policy"] = "no-referrer";
         // 'unsafe-inline' styles are required by the UI component library's runtime styling; scripts stay same-origin.
-        headers.ContentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+        headers.ContentSecurityPolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
         if (context.Request.Path.StartsWithSegments("/api")) headers.CacheControl = "no-store";
         await next();
     });
+
+    /// <summary>Refuses requests that no legitimate client sends, before they reach routing or the database.</summary>
+    private static void UseInputGuards(this WebApplication app)
+    {
+        var allowedOrigins = app.Configuration.GetSection("Security:AllowedOrigins").Get<string[]>() ?? [];
+        app.Use(async (context, next) =>
+        {
+            var request = context.Request;
+            // PostgreSQL cannot store NUL. Bodies are cleaned while they are read (NulStrippingStringConverter).
+            if (request.QueryString.Value?.Contains("%00", StringComparison.Ordinal) == true)
+            {
+                await Results.Problem("The query string contains invalid characters.", statusCode: 400).ExecuteAsync(context);
+                return;
+            }
+            // Browsers do not apply CORS to WebSockets, and SameSite does not separate ports or sibling hosts.
+            if (request.Path.StartsWithSegments("/hubs") && !IsTrustedOrigin(request, allowedOrigins))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            await next();
+        });
+    }
+
+    private static bool IsTrustedOrigin(HttpRequest request, string[] allowed)
+    {
+        var origin = request.Headers.Origin.ToString();
+        if (origin.Length == 0) return true; // not a browser cross-origin request
+        if (allowed.Contains(origin, StringComparer.OrdinalIgnoreCase)) return true;
+        return Uri.TryCreate(origin, UriKind.Absolute, out var uri)
+               && string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>CSRF protection for cookie-authenticated, state-changing requests. Agent calls use a header credential instead.</summary>
     private static void UseCsrfProtection(this WebApplication app) => app.Use(async (context, next) =>
     {
         var request = context.Request;
         var unsafeMethod = !(HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method) || HttpMethods.IsOptions(request.Method));
-        var agentCall = request.Headers.Authorization.ToString().StartsWith(AgentAuth.Scheme + " ", StringComparison.Ordinal)
-                        || request.Path.Equals(AgentsApi.RegisterPath, StringComparison.OrdinalIgnoreCase);
+        var agentCall = AgentsApi.IsAgentCall(request) || request.Path.Equals(AgentsApi.RegisterPath, StringComparison.OrdinalIgnoreCase);
         if (unsafeMethod && !agentCall && request.Path.StartsWithSegments("/api"))
         {
             try { await context.RequestServices.GetRequiredService<IAntiforgery>().ValidateRequestAsync(context); }

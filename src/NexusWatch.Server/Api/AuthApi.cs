@@ -37,6 +37,17 @@ public sealed class UpdateUserValidator : AbstractValidator<UpdateUserRequest>
 
 public static class AuthApi
 {
+    private const string LoginRefused = "Invalid email or password, or the account is locked.";
+    private static string? _decoyHash;
+
+    /// <summary>Performs one password verification against a hash nobody knows the password of.</summary>
+    private static void SpendPasswordCheck(IPasswordHasher<AppUser> hasher, string password)
+    {
+        var decoy = new AppUser();
+        _decoyHash ??= hasher.HashPassword(decoy, Secrets.Generate());
+        hasher.VerifyHashedPassword(decoy, _decoyHash, password);
+    }
+
     private static string Describe(IdentityResult result) => string.Join(" ", result.Errors.Select(e => e.Description));
 
     public static void MapAuthApi(this IEndpointRouteBuilder app)
@@ -46,9 +57,14 @@ public static class AuthApi
         auth.MapGet("/csrf", (HttpContext http, IAntiforgery antiforgery) =>
             Results.Ok(new { token = antiforgery.GetAndStoreTokens(http).RequestToken })).AllowAnonymous();
 
-        auth.MapPost("/login", async (LoginRequest request, SignInManager<AppUser> signIn, UserManager<AppUser> users, AuditService audit) =>
+        auth.MapPost("/login", async (LoginRequest request, SignInManager<AppUser> signIn, UserManager<AppUser> users,
+            IPasswordHasher<AppUser> hasher, AuditService audit) =>
         {
+            if (request.Email is { Length: > 256 } || request.Password is { Length: > 200 })
+                return Results.Problem(LoginRefused, statusCode: 401);
             var user = await users.FindByEmailAsync(request.Email ?? "");
+            // An unknown or locked account must cost as much as a wrong password, or timing reveals which accounts exist.
+            if (user is null || await users.IsLockedOutAsync(user)) SpendPasswordCheck(hasher, request.Password ?? "");
             var result = user is null
                 ? Microsoft.AspNetCore.Identity.SignInResult.Failed
                 : await signIn.PasswordSignInAsync(user, request.Password ?? "", isPersistent: false, lockoutOnFailure: true);
@@ -56,13 +72,14 @@ public static class AuthApi
                 result.Succeeded ? null : result.IsLockedOut ? "locked out" : "invalid credentials",
                 result.Succeeded, request.Email is { Length: <= 200 } e ? e : "unknown");
             // One message for every failure so that accounts cannot be enumerated.
-            return result.Succeeded ? Results.NoContent() : Results.Problem("Invalid email or password, or the account is locked.", statusCode: 401);
+            return result.Succeeded ? Results.NoContent() : Results.Problem(LoginRefused, statusCode: 401);
         }).AllowAnonymous().RequireRateLimiting(AccessPolicies.LoginRateLimit);
 
-        auth.MapPost("/logout", async (SignInManager<AppUser> signIn, AuditService audit) =>
+        auth.MapPost("/logout", async (ClaimsPrincipal principal, SignInManager<AppUser> signIn, HubSessions sessions, AuditService audit) =>
         {
             await audit.WriteAsync("auth.logout", "user");
             await signIn.SignOutAsync();
+            sessions.Disconnect(principal.FindFirstValue(ClaimTypes.NameIdentifier));
             return Results.NoContent();
         }).RequireAuthorization();
 
@@ -74,7 +91,7 @@ public static class AuthApi
         })).RequireAuthorization(Perm.Read);
 
         auth.MapPost("/change-password", async (ChangePasswordRequest request, ClaimsPrincipal principal,
-            UserManager<AppUser> users, SignInManager<AppUser> signIn, AuditService audit) =>
+            UserManager<AppUser> users, SignInManager<AppUser> signIn, HubSessions sessions, AuditService audit) =>
         {
             var user = await users.GetUserAsync(principal);
             if (user is null) return Results.Unauthorized();
@@ -82,6 +99,7 @@ public static class AuthApi
             await audit.WriteAsync("auth.change_password", "user", user.Id, success: result.Succeeded);
             if (!result.Succeeded) return EndpointExtensions.Invalid(Describe(result));
             await signIn.RefreshSignInAsync(user);
+            sessions.Disconnect(user.Id);
             return Results.NoContent();
         }).RequireAuthorization(Perm.Read).RequireRateLimiting(AccessPolicies.LoginRateLimit);
 
@@ -111,8 +129,11 @@ public static class AuthApi
             return Results.Created($"/api/v1/users/{user.Id}", new { user.Id });
         }).Validate<CreateUserRequest>();
 
-        admin.MapPut("/{id}", async (string id, UpdateUserRequest request, UserManager<AppUser> users, AuditService audit) =>
+        admin.MapPut("/{id}", async (string id, UpdateUserRequest request, UserManager<AppUser> users, NexusDbContext db,
+            HubSessions sessions, AuditService audit) =>
         {
+            // All or nothing: returning before the commit rolls every earlier step back.
+            await using var transaction = await db.Database.BeginTransactionAsync();
             var user = await users.FindByIdAsync(id);
             if (user is null) return Results.NotFound();
             var current = await users.GetRolesAsync(user);
@@ -142,6 +163,8 @@ public static class AuthApi
             await users.UpdateSecurityStampAsync(user);
             await audit.WriteAsync("user.update", "user", user.Id,
                 $"role={request.Role} disabled={request.Disabled} credentialReset={!string.IsNullOrEmpty(request.NewPassword)}");
+            await transaction.CommitAsync();
+            sessions.Disconnect(user.Id);
             return Results.NoContent();
         }).Validate<UpdateUserRequest>();
     }

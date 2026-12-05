@@ -371,6 +371,8 @@ public class MonitoredService
     public bool IsWatched { get; set; }
     public DateTimeOffset CollectedAt { get; set; }
     public DateTimeOffset? LastRunningAt { get; set; }
+    /// <summary>Computed by the database from <see cref="Name"/>, and indexed, so database services are found without a scan.</summary>
+    public bool IsDatabaseCandidate { get; private set; }
 }
 
 public class DeviceEvent

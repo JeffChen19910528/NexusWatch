@@ -24,7 +24,7 @@ public static class Routes
         app.MapReportingApi();
         app.MapTopologyApi();
         app.MapPlatformApi();
-        app.MapHub<MonitoringHub>(MonitoringHub.Path);
+        app.MapHub<MonitoringHub>(MonitoringHub.Path, o => o.CloseOnAuthenticationExpiration = true);
 
         app.MapHealthChecks("/health/live", new() { Predicate = _ => false }).AllowAnonymous().DisableRateLimiting();
         app.MapHealthChecks("/health/ready", new() { Predicate = c => c.Tags.Contains("ready") }).AllowAnonymous();

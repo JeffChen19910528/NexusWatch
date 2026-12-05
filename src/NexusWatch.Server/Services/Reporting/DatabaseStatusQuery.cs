@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using NexusWatch.Core;
 using NexusWatch.Server.Data;
@@ -67,7 +66,7 @@ public sealed class DatabaseStatusQuery(NexusDbContext db, SettingsService setti
     {
         var candidates = await (from s in db.MonitoredServices.AsNoTracking()
                                 join d in devices on s.DeviceId equals d.Id
-                                where Regex.IsMatch(s.Name, DatabaseCatalog.CandidatePattern, RegexOptions.IgnoreCase)
+                                where s.IsDatabaseCandidate
                                 select new { Service = s, DeviceName = d.Name, DeviceStatus = d.Status }).ToListAsync(ct);
 
         return candidates.GroupBy(c => c.Service.DeviceId).SelectMany(host =>

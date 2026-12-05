@@ -19,6 +19,7 @@ public static class SecurityServices
         var config = builder.Configuration;
         builder.WebHost.ConfigureKestrel(k =>
         {
+            k.AddServerHeader = false;
             k.Limits.MaxRequestBodySize = ProtocolLimits.MaxRequestBytes;
             // Client certificates are optional. The agent handler enforces one only for agents bound to a certificate.
             if (config.GetValue("Security:AllowAgentCertificates", false))

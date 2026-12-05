@@ -17,6 +17,9 @@ public sealed class InventoryService(
         var at = inventory.CollectedAt.ToUniversalTime();
         if (at > clock.GetUtcNow().AddMinutes(5)) return;
 
+        // Some stores write immediately and others on save; the batch is applied as a whole.
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+
         Task<bool> Accept<T>(string kind, T content) => snapshots.TryStoreAsync(deviceId, kind, content, at, ct);
 
         if (inventory.System is { } system && await Accept(SnapshotKinds.System, system))
@@ -42,6 +45,7 @@ public sealed class InventoryService(
 
         await db.SaveChangesAsync(ct);
         await events.InsertAsync(deviceId, inventory.Events ?? [], ct);
+        await transaction.CommitAsync(ct);
     }
 
     private async Task ApplySystemAsync(Guid deviceId, SystemInfoDto system, CancellationToken ct)

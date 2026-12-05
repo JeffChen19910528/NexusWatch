@@ -24,7 +24,7 @@ public sealed class DeviceStatusService(
         var snmp = await db.NetworkDevices.AsNoTracking().Where(n => n.Enabled && n.Reachable != null).ToDictionaryAsync(n => n.DeviceId, ct);
 
         var changed = new List<MonitoredDevice>();
-        var samples = new List<(Guid, bool)>();
+        var samples = new List<(Guid, MetricSampleDto)>();
         foreach (var device in devices)
         {
             DeviceStatus status;
@@ -45,7 +45,8 @@ public sealed class DeviceStatusService(
                 if (status == DeviceStatus.Online) device.LastSeen = now;
             }
 
-            if (status != DeviceStatus.Unknown) samples.Add((device.Id, status == DeviceStatus.Online));
+            if (status != DeviceStatus.Unknown)
+                samples.Add((device.Id, MetricSampleDto.Of(M.DeviceUp, status == DeviceStatus.Online ? 1 : 0, now)));
             if (device.Status == status) continue;
             if (device.Status != DeviceStatus.Unknown || status == DeviceStatus.Offline)
                 db.DeviceEvents.Add(new DeviceEvent
@@ -58,8 +59,7 @@ public sealed class DeviceStatusService(
         }
         await db.SaveChangesAsync(ct);
 
-        foreach (var (id, up) in samples)
-            await writer.WriteAsync(id, [MetricSampleDto.Of(M.DeviceUp, up ? 1 : 0, now)], ct);
+        await writer.WriteManyAsync(samples, ct);
         foreach (var d in changed)
             await realtime.DeviceChangedAsync(d);
     }

@@ -18,9 +18,9 @@ public sealed class AgentHeartbeatService(NexusDbContext db, SettingsService set
         agent.DroppedBatches = Math.Max(0, request.DroppedBatches);
         agent.LastSuccessfulCollection = request.LastSuccessfulCollection?.ToUniversalTime();
         agent.CollectorsJson = StorageJson.Serialize(Sanitize(request.Collectors));
-        if (request.IpAddresses is { Count: > 0 })
+        if (AgentPayload.Present(request.IpAddresses) is { Count: > 0 } addresses)
             await db.Devices.Where(d => d.Id == agent.DeviceId).ExecuteUpdateAsync(
-                u => u.SetProperty(d => d.IpAddresses, StorageText.Truncate(string.Join(", ", request.IpAddresses), 1000)), ct);
+                u => u.SetProperty(d => d.IpAddresses, StorageText.Truncate(string.Join(", ", addresses), 1000)), ct);
         await db.SaveChangesAsync(ct);
 
         var settings = await settingsService.GetAsync(ct);
@@ -31,11 +31,11 @@ public sealed class AgentHeartbeatService(NexusDbContext db, SettingsService set
 
     /// <summary>Bounds the size of agent-supplied diagnostics and removes anything that looks like a secret.</summary>
     private static List<CollectorStatusDto> Sanitize(List<CollectorStatusDto>? collectors) =>
-        (collectors ?? []).Take(50).Select(c => c with
+        (AgentPayload.Present(collectors, c => c.Collector is not null) ?? []).Take(50).Select(c => c with
         {
             Collector = StorageText.Truncate(c.Collector, 100),
             Message = c.Message is null ? null : Redactor.Redact(StorageText.Truncate(c.Message, 1000)),
-            Unavailable = c.Unavailable?.Take(200)
+            Unavailable = AgentPayload.Present(c.Unavailable)?.Take(200)
                 .Select(u => u with { Message = Redactor.Redact(StorageText.Truncate(u.Message, 500)) }).ToList(),
         }).ToList();
 }

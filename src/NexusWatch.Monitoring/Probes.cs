@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace NexusWatch.Monitoring;
@@ -58,6 +59,12 @@ public sealed class ProbeRunner : IProbeRunner
 
     private static async Task<ProbeResult> PingAsync(ProbeSpec spec, CancellationToken ct)
     {
+        IPAddress target;
+        try { target = (await ResolveAllowedAsync(spec.Target, ct))[0]; }
+        catch (Exception ex) when (ex is SocketException or InvalidOperationException or ArgumentException)
+        {
+            return new ProbeResult(false, null, 100, ex.GetBaseException().Message);
+        }
         using var ping = new Ping();
         var replies = new List<long>();
         string? lastError = null;
@@ -66,7 +73,7 @@ public sealed class ProbeRunner : IProbeRunner
             ct.ThrowIfCancellationRequested();
             try
             {
-                var reply = await ping.SendPingAsync(spec.Target, TimeSpan.FromMilliseconds(spec.TimeoutMs), cancellationToken: ct);
+                var reply = await ping.SendPingAsync(target, TimeSpan.FromMilliseconds(spec.TimeoutMs), cancellationToken: ct);
                 if (reply.Status == IPStatus.Success) replies.Add(reply.RoundtripTime);
                 else lastError = reply.Status.ToString();
             }
@@ -90,19 +97,27 @@ public sealed class ProbeRunner : IProbeRunner
     public static bool IsForbidden(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (address.AddressFamily == AddressFamily.InterNetworkV6) return address.IsIPv6LinkLocal || address.IsIPv6Multicast;
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+            return address.IsIPv6LinkLocal || address.IsIPv6Multicast || address.Equals(Ipv6Metadata);
         var b = address.GetAddressBytes();
         return (b[0] == 169 && b[1] == 254) || b[0] >= 224;
     }
 
-    private static async Task<IPAddress[]> ResolveAllowedAsync(string host, CancellationToken ct)
+    /// <summary>The IPv6 cloud metadata address is a unique-local one, so no range check catches it.</summary>
+    private static readonly IPAddress Ipv6Metadata = IPAddress.Parse("fd00:ec2::254");
+
+    public static async Task<IPAddress[]> ResolveAllowedAsync(string host, CancellationToken ct)
     {
         var addresses = IPAddress.TryParse(host, out var ip) ? [ip] : await Dns.GetHostAddressesAsync(host, ct);
         var allowed = addresses.Where(a => !IsForbidden(a)).ToArray();
         return allowed.Length > 0 ? allowed : throw new InvalidOperationException("Target resolves only to disallowed (link-local or multicast) addresses.");
     }
 
-    private static async Task<Socket> ConnectAsync(string host, int port, CancellationToken ct)
+    /// <summary>
+    /// The only way the server opens a TCP connection to a configured target. The address that was checked is
+    /// the address that is connected to, so a DNS answer cannot change in between.
+    /// </summary>
+    public static async Task<Socket> ConnectAsync(string host, int port, CancellationToken ct)
     {
         var addresses = await ResolveAllowedAsync(host, ct);
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
@@ -153,7 +168,7 @@ public sealed class ProbeRunner : IProbeRunner
     {
         if (string.IsNullOrWhiteSpace(spec.Expectation)) return new ProbeResult(false, null, null, "A record name to resolve is required.");
         var server = (await ResolveAllowedAsync(spec.Target, ct))[0];
-        var id = (ushort)Random.Shared.Next(1, ushort.MaxValue);
+        var id = (ushort)RandomNumberGenerator.GetInt32(1, ushort.MaxValue);
         var query = BuildDnsQuery(id, spec.Expectation);
 
         using var udp = new UdpClient(server.AddressFamily);

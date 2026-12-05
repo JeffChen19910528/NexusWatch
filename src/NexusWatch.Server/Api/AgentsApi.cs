@@ -17,6 +17,17 @@ public static class AgentsApi
     /// <summary>Anonymous and exempt from CSRF: the enrollment token is the credential.</summary>
     public const string RegisterPath = "/api/v1/agents/register";
 
+    private static readonly string[] CredentialPaths =
+        ["/api/v1/agents/heartbeat", "/api/v1/agents/metrics", "/api/v1/agents/credentials/rotate"];
+
+    /// <summary>
+    /// A call to an agent endpoint that carries an agent credential. The header alone is not enough: anything else
+    /// is a user request and keeps the user protections (CSRF, the per-user rate budget).
+    /// </summary>
+    public static bool IsAgentCall(HttpRequest request) =>
+        request.Headers.Authorization.ToString().StartsWith(AgentAuth.Scheme + " ", StringComparison.Ordinal)
+        && CredentialPaths.Any(p => request.Path.Equals(p, StringComparison.OrdinalIgnoreCase));
+
     private static Guid AgentId(ClaimsPrincipal p) => Guid.Parse(p.FindFirstValue(AgentAuthenticationHandler.AgentIdClaim)!);
     private static Guid DeviceId(ClaimsPrincipal p) => Guid.Parse(p.FindFirstValue(AgentAuthenticationHandler.DeviceIdClaim)!);
 

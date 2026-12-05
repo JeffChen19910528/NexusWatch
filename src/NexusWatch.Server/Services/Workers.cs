@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using NexusWatch.Server.Data;
 
@@ -40,6 +41,15 @@ public abstract class PeriodicWorker(IServiceScopeFactory scopes, WorkerHealth h
     protected abstract TimeSpan Interval { get; }
     protected abstract Task RunAsync(IServiceProvider services, CancellationToken ct);
 
+    /// <summary>A cycle longer than its interval means the server no longer keeps up with the fleet.</summary>
+    private void ReportDuration(TimeSpan elapsed)
+    {
+        if (elapsed > Interval)
+            logger.LogWarning("{Worker} cycle took {Elapsed:0} ms, longer than its {Interval:0} s interval",
+                GetType().Name, elapsed.TotalMilliseconds, Interval.TotalSeconds);
+        else logger.LogDebug("{Worker} cycle took {Elapsed:0} ms", GetType().Name, elapsed.TotalMilliseconds);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(Interval);
@@ -50,7 +60,9 @@ public abstract class PeriodicWorker(IServiceScopeFactory scopes, WorkerHealth h
                 try
                 {
                     await using var scope = scopes.CreateAsyncScope();
+                    var started = Stopwatch.GetTimestamp();
                     await RunAsync(scope.ServiceProvider, stoppingToken);
+                    ReportDuration(Stopwatch.GetElapsedTime(started));
                     health.Report(GetType().Name, Interval, null);
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -69,7 +81,9 @@ public sealed class MonitoringWorker(IServiceScopeFactory s, WorkerHealth h, ILo
     protected override TimeSpan Interval => TimeSpan.FromSeconds(10);
     protected override async Task RunAsync(IServiceProvider services, CancellationToken ct)
     {
-        await services.GetRequiredService<DeviceStatusService>().RefreshAsync(ct);
+        // Separate scopes, so the evaluation does not drag along every device the status refresh tracked.
+        await using (var status = services.CreateAsyncScope())
+            await status.ServiceProvider.GetRequiredService<DeviceStatusService>().RefreshAsync(ct);
         await services.GetRequiredService<AlertEngine>().EvaluateAsync(ct);
     }
 }

@@ -122,6 +122,6 @@ public sealed class AgentEnrollmentService(NexusDbContext db, AuditService audit
         device.Hostname = StorageText.Truncate(request.Hostname, 255);
         device.Platform = request.Platform;
         device.OsDescription = StorageText.Truncate(request.OsDescription, 400);
-        device.IpAddresses = StorageText.Truncate(string.Join(", ", request.IpAddresses ?? []), 1000);
+        device.IpAddresses = StorageText.Truncate(string.Join(", ", AgentPayload.Present(request.IpAddresses) ?? []), 1000);
     }
 }

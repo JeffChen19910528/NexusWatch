@@ -12,6 +12,7 @@ public static class DomainServices
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(sp => new ServerStartTime(sp.GetRequiredService<TimeProvider>().GetUtcNow()));
         services.AddSingleton<IRealtimeNotifier, SignalRNotifier>();
+        services.AddSingleton<HubSessions>();
         services.AddScoped<SettingsService>();
         services.AddScoped<AuditService>();
 

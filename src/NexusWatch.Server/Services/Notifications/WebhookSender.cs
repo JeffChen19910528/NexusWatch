@@ -26,15 +26,7 @@ public sealed class WebhookSender(SecretProtector protector) : INotificationSend
             AllowAutoRedirect = false,
             UseProxy = false,
             ConnectCallback = async (context, token) =>
-            {
-                var addresses = await System.Net.Dns.GetHostAddressesAsync(context.DnsEndPoint.Host, token);
-                var allowed = addresses.Where(a => !ProbeRunner.IsForbidden(a)).ToArray();
-                if (allowed.Length == 0) throw new InvalidOperationException("Webhook target is a disallowed address.");
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
-                try { await socket.ConnectAsync(allowed, context.DnsEndPoint.Port, token); }
-                catch { socket.Dispose(); throw; }
-                return new NetworkStream(socket, ownsSocket: true);
-            },
+                new NetworkStream(await ProbeRunner.ConnectAsync(context.DnsEndPoint.Host, context.DnsEndPoint.Port, token), ownsSocket: true),
         };
         using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
         using var request = new HttpRequestMessage(HttpMethod.Post, channel.Target)

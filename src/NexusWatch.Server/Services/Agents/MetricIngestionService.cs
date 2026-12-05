@@ -25,7 +25,7 @@ public sealed class MetricIngestionService(MetricWriter writer, InventoryService
         }
 
         var accepted = await writer.WriteAsync(deviceId, valid, ct);
-        if (request.Inventory is { } snapshot) await inventory.ApplyAsync(deviceId, snapshot, ct);
+        if (request.Inventory is { } snapshot) await inventory.ApplyAsync(deviceId, AgentPayload.Normalize(snapshot), ct);
         return (new MetricBatchResponse(accepted, valid.Count - accepted, rejected, [.. reasons]), null);
     }
 }

@@ -50,11 +50,16 @@ public sealed class AlertEngine(
         var previousAlerts = await LoadPreviousAlertsAsync(rule, cycle.Now, ct);
         var changes = new List<AlertChange>();
 
-        foreach (var item in await LoadSeriesAsync(rule, ct))
-        {
-            if (!cycle.Devices.TryGetValue(item.DeviceId, out var device) || !AlertScope.Includes(rule, device)) continue;
+        var series = (await LoadSeriesAsync(rule, ct))
+            .Where(s => cycle.Devices.TryGetValue(s.DeviceId, out var d) && AlertScope.Includes(rule, d)).ToList();
+        var history = await LoadHistoryAsync(rule, series, cycle, ct);
 
-            var observations = await LoadObservationsAsync(rule, item, cycle, ct);
+        foreach (var item in series)
+        {
+            var device = cycle.Devices[item.DeviceId];
+            // A series that needed no history is decided by its latest value alone.
+            var observations = history.GetValueOrDefault((item.DeviceId, item.DimensionKey))
+                               ?? [new Observation(item.Timestamp, item.Value)];
             var evaluation = evaluator.Evaluate(rule, observations, cycle.Now, cycle.StaleAfter);
             previousAlerts.TryGetValue((item.DeviceId, item.DimensionKey), out var previous);
             var action = AlertLifecycle.Decide(rule, previous, evaluation, cycle.Now, device.SuppressedUntil > cycle.Now);
@@ -65,10 +70,10 @@ public sealed class AlertEngine(
             changes.Add(change);
         }
 
-        foreach (var change in changes)
-            if (change.Notify is { } kind) await notifications.EnqueueAsync(change.Alert, kind, cycle.Settings, ct);
-
+        await notifications.EnqueueAsync(changes, cycle.Settings, ct);
         await db.SaveChangesAsync(ct);
+        // Otherwise every later save would compare everything tracked so far, once per rule.
+        db.ChangeTracker.Clear();
 
         foreach (var change in changes) await realtime.AlertChangedAsync(change.Alert);
     }
@@ -89,19 +94,42 @@ public sealed class AlertEngine(
         .GroupBy(a => (a.DeviceId, a.DimensionKey))
         .ToDictionary(g => g.Key, g => g.OrderBy(a => a.Status == AlertStatus.Resolved).ThenByDescending(a => a.TriggeredAt).First());
 
-    private async Task<List<Observation>> LoadObservationsAsync(AlertRule rule, LatestMetric item, Cycle cycle, CancellationToken ct)
-    {
-        if (rule.ForSeconds <= 0 || cycle.Now - item.Timestamp > cycle.StaleAfter)
-            return [new Observation(item.Timestamp, item.Value)];
+    private sealed record Point(Guid DeviceId, string DimensionKey, DateTimeOffset Timestamp, double Value);
 
+    /// <summary>
+    /// The history of every series of a rule that needs it, in one query. The number of round trips depends on
+    /// the number of rules only, and healthy series cost nothing beyond their latest value.
+    /// </summary>
+    private async Task<Dictionary<(Guid, string), List<Observation>>> LoadHistoryAsync(
+        AlertRule rule, List<LatestMetric> series, Cycle cycle, CancellationToken ct)
+    {
+        var wanted = series
+            .Where(s => evaluator.NeedsHistory(rule, new Observation(s.Timestamp, s.Value), cycle.Now, cycle.StaleAfter)).ToList();
+        if (wanted.Count == 0) return [];
+
+        var devices = wanted.Select(s => s.DeviceId).ToArray();
+        var keys = wanted.Select(s => s.DimensionKey).ToArray();
         // Twice the window tolerates collection intervals that do not divide it evenly.
-        var from = item.Timestamp.AddSeconds(-2 * rule.ForSeconds - 60);
-        return await db.MetricSamples.AsNoTracking()
-            .Where(s => s.DeviceId == item.DeviceId && s.Metric == item.Metric && s.DimensionKey == item.DimensionKey
-                        && s.Timestamp >= from && s.Timestamp <= item.Timestamp)
-            .OrderBy(s => s.Timestamp)
-            .Select(s => new Observation(s.Timestamp, s.Value))
-            .ToListAsync(ct);
+        var from = wanted.Select(s => s.Timestamp.AddSeconds(-2 * rule.ForSeconds - 60)).ToArray();
+        var to = wanted.Select(s => s.Timestamp).ToArray();
+
+        // LATERAL with OFFSET 0 makes the database seek the primary key once per series.
+        var points = await db.Database.SqlQuery<Point>(
+            $"""
+            SELECT x.d AS "DeviceId", x.k AS "DimensionKey", p."Timestamp", p."Value"
+            FROM unnest({devices}, {keys}, {from}, {to}) AS x(d, k, f, t)
+            CROSS JOIN LATERAL (
+              SELECT s."Timestamp", s."Value" FROM "MetricSamples" s
+              WHERE s."DeviceId" = x.d AND s."Metric" = {rule.Metric} AND s."DimensionKey" = x.k
+                AND s."Timestamp" >= x.f AND s."Timestamp" <= x.t
+              OFFSET 0) AS p
+            """).ToListAsync(ct);
+
+        // A series that needed history but has none stored stays empty: nothing is known about its duration.
+        var result = wanted.ToDictionary(s => (s.DeviceId, s.DimensionKey), _ => new List<Observation>());
+        foreach (var p in points.OrderBy(p => p.Timestamp))
+            result[(p.DeviceId, p.DimensionKey)].Add(new Observation(p.Timestamp, p.Value));
+        return result;
     }
 
     /// <summary>Alerts whose rule or device was disabled, removed or re-scoped can no longer be evaluated.</summary>
@@ -114,6 +142,7 @@ public sealed class AlertEngine(
         if (orphaned.Count == 0) return;
         foreach (var alert in orphaned) alert.Resolve(cycle.Now, "system (rule or device no longer monitored)");
         await db.SaveChangesAsync(ct);
+        db.ChangeTracker.Clear();
         foreach (var alert in orphaned) await realtime.AlertChangedAsync(alert);
     }
 }

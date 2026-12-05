@@ -995,6 +995,11 @@ namespace NexusWatch.Server.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<bool>("IsDatabaseCandidate")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("boolean")
+                        .HasComputedColumnSql("\"Name\" ~* '^(mssql|postgresql|mysql|mariadb|mongo|redis|oracle)'", true);
+
                     b.Property<bool>("IsWatched")
                         .HasColumnType("boolean");
 
@@ -1010,6 +1015,10 @@ namespace NexusWatch.Server.Data.Migrations
                         .HasColumnType("character varying(32)");
 
                     b.HasKey("DeviceId", "Name");
+
+                    b.HasIndex("DeviceId")
+                        .HasDatabaseName("IX_MonitoredServices_DatabaseCandidates")
+                        .HasFilter("\"IsDatabaseCandidate\"");
 
                     b.ToTable("MonitoredServices");
                 });

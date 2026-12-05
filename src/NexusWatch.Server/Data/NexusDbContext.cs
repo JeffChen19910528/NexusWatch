@@ -183,7 +183,14 @@ public class NexusDbContext(DbContextOptions<NexusDbContext> options) : Identity
             e.HasIndex(x => new { x.DeviceId, x.Name }).IsUnique();
             e.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Cascade);
         });
-        b.Entity<MonitoredService>(e => { e.HasKey(x => new { x.DeviceId, x.Name }); DeviceFk(e, "DeviceId"); });
+        b.Entity<MonitoredService>(e =>
+        {
+            e.HasKey(x => new { x.DeviceId, x.Name });
+            e.Property(x => x.IsDatabaseCandidate)
+                .HasComputedColumnSql($"\"Name\" ~* '{DatabaseCatalog.CandidatePattern}'", stored: true);
+            e.HasIndex(x => x.DeviceId).HasFilter("\"IsDatabaseCandidate\"").HasDatabaseName("IX_MonitoredServices_DatabaseCandidates");
+            DeviceFk(e, "DeviceId");
+        });
         b.Entity<DeviceEvent>(e =>
         {
             e.HasIndex(x => new { x.DeviceId, x.SourceKey }).IsUnique();

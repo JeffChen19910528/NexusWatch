@@ -11,6 +11,9 @@ public sealed record Evaluation(bool HasData, Severity? Breach, double Value, do
 public interface IAlertEvaluator
 {
     Evaluation Evaluate(AlertRule rule, IReadOnlyList<Observation> ascending, DateTimeOffset now, TimeSpan staleAfter);
+
+    /// <summary>False when the latest observation alone decides the outcome, so no history has to be loaded.</summary>
+    bool NeedsHistory(AlertRule rule, Observation latest, DateTimeOffset now, TimeSpan staleAfter);
 }
 
 public sealed class ThresholdAlertEvaluator : IAlertEvaluator
@@ -44,6 +47,12 @@ public sealed class ThresholdAlertEvaluator : IAlertEvaluator
             ? new Evaluation(false, null, latest.Value, pendingThreshold)
             : new Evaluation(true, null, latest.Value, rule.WarningThreshold ?? rule.CriticalThreshold ?? rule.InformationThreshold ?? 0);
     }
+
+    /// <summary>Only a fresh value that breaches a rule with a duration depends on what came before it.</summary>
+    public bool NeedsHistory(AlertRule rule, Observation latest, DateTimeOffset now, TimeSpan staleAfter) =>
+        rule.ForSeconds > 0 && now - latest.Timestamp <= staleAfter
+        && new[] { rule.CriticalThreshold, rule.WarningThreshold, rule.InformationThreshold }
+            .Any(t => t is { } threshold && Matches(rule.Operator, latest.Value, threshold));
 
     private static bool Sustained(AlertRule rule, IReadOnlyList<Observation> ascending, double threshold)
     {

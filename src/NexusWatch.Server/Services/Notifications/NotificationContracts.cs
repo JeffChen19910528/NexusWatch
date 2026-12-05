@@ -15,7 +15,7 @@ public interface INotificationSender
 public interface IAlertNotificationQueue
 {
     /// <summary>Adds to the current unit of work; the caller's SaveChanges commits it with the alert change.</summary>
-    Task EnqueueAsync(Alert alert, NotificationKind kind, PlatformSettings settings, CancellationToken ct);
+    Task EnqueueAsync(IReadOnlyList<AlertChange> changes, PlatformSettings settings, CancellationToken ct);
 }
 
 /// <summary>The single place that picks the sender for a channel.</summary>
