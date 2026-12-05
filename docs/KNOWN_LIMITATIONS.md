@@ -104,8 +104,8 @@
   one computer. **No long-running (soak) test**, no test across a real network, and agentless checks were not load tested.
 - The server runs as a single instance, without high availability.
 - The capacity reports aggregate the whole period on each request: about 1 s with 6 million rollup rows.
-- An enrolled agent is not limited in how many distinct metric series it may create. A compromised host could inflate
-  the database; revoke its agent.
+- The series limit per agent bounds how fast a compromised host can inflate the database, not the total over the whole
+  rollup retention. Revoke such an agent.
 
 ## Other
 

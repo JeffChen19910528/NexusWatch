@@ -21,6 +21,8 @@
   （`RateLimits:AgentPerIpPerMinute`，預設 30000）；其他請求用 `RateLimits:PerIpPerMinute`（預設 3000）。
 - 即時推播 Hub 只接受同源或 `Security:AllowedOrigins` 列出的來源。帳號被修改、改密碼或登出時，該使用者既有連線會被切斷。
   反向代理必須保留原始 `Host` 標頭。
+- 每個 Agent 在原始資料保留期內最多 `Agents:MaxSeriesPerAgent`（預設 10000）個指標序列，且新序列的第一筆樣本不得早於
+  一天前。超出的樣本會被拒絕並寫入記錄。
 - 請求本文中的 NUL 字元會移除、查詢字串中的會拒絕；Agent 資料中無法使用的項目會丟棄。
 - 輸入驗證用 FluentValidation；資料庫存取為 EF Core 與參數化 SQL；搜尋字串中的萬用字元會跳脫。
 - HTTPS：`Security:RequireHttps`（非 Development 預設 true）。HTTP 的 API 請求直接**拒絕**而非轉址，並啟用 HSTS。

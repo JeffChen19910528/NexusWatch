@@ -3,8 +3,13 @@ using NexusWatch.Contracts;
 namespace NexusWatch.Server.Services;
 
 /// <summary>Accepts one agent batch: validates each sample, stores the valid ones and applies the inventory.</summary>
-public sealed class MetricIngestionService(MetricWriter writer, InventoryService inventory, SettingsService settingsService, TimeProvider clock)
+public sealed class MetricIngestionService(
+    MetricWriter writer, InventoryService inventory, SettingsService settingsService, TimeProvider clock,
+    IConfiguration configuration, ILogger<MetricIngestionService> logger)
 {
+    /// <summary>Far above what one host reports (a large virtualisation host needs a few thousand).</summary>
+    private const int DefaultMaxSeries = 10_000;
+
     public async Task<(MetricBatchResponse? Response, ServiceError? Error)> IngestAsync(
         Guid deviceId, MetricBatchRequest request, CancellationToken ct)
     {
@@ -24,8 +29,15 @@ public sealed class MetricIngestionService(MetricWriter writer, InventoryService
             else { rejected++; if (reasons.Count < 10) reasons.Add(reason); }
         }
 
-        var accepted = await writer.WriteAsync(deviceId, valid, ct);
+        var maxSeries = configuration.GetValue("Agents:MaxSeriesPerAgent", DefaultMaxSeries);
+        var (accepted, overLimit) = await writer.WriteAgentAsync(deviceId, valid, maxSeries, ct);
+        if (overLimit > 0)
+        {
+            var reason = $"new series refused: limit of {maxSeries} series per agent, or first sample older than one day";
+            reasons.Add(reason);
+            logger.LogWarning("Device {DeviceId}: {Count} sample(s) refused, {Reason}", deviceId, overLimit, reason);
+        }
         if (request.Inventory is { } snapshot) await inventory.ApplyAsync(deviceId, AgentPayload.Normalize(snapshot), ct);
-        return (new MetricBatchResponse(accepted, valid.Count - accepted, rejected, [.. reasons]), null);
+        return (new MetricBatchResponse(accepted, valid.Count - overLimit - accepted, rejected + overLimit, [.. reasons]), null);
     }
 }

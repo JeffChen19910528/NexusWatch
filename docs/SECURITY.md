@@ -27,6 +27,8 @@ run on 2026-12-05; see the [test report](TEST_REPORT.zh-TW.md) (Traditional Chin
   use `RateLimits:PerIpPerMinute` (default 3000).
 - The real-time hub accepts only its own origin or one in `Security:AllowedOrigins`. A user's open connections are closed
   when the account is changed, the password changes or the user signs out. A reverse proxy must pass the original `Host`.
+- One agent may hold at most `Agents:MaxSeriesPerAgent` (default 10000) distinct metric series within the raw retention
+  period, and may start a series only with a sample at most one day old. Samples beyond that are rejected and logged.
 - NUL characters are removed from request bodies and refused in query strings; unusable entries in agent data are dropped.
 - Input is validated with FluentValidation; database access uses EF Core and parameterised SQL; wildcards in search text
   are escaped.

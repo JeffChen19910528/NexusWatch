@@ -49,6 +49,42 @@ public class SecurityRegressionTests(ServerFixture server)
     }
 
     [Fact]
+    public async Task An_agent_cannot_create_series_without_bound()
+    {
+        var agent = await server.EnrollAsync($"series-{Guid.NewGuid():N}");
+        await using var limited = server.WithWebHostBuilder(b => b.UseSetting("Agents:MaxSeriesPerAgent", "3"));
+        var client = limited.CreateClient();
+        client.DefaultRequestHeaders.Authorization = agent.Http.DefaultRequestHeaders.Authorization;
+        async Task<MetricBatchResponse> SendAsync(params MetricSampleDto[] samples)
+        {
+            var response = await client.PostAsJsonAsync("/api/v1/agents/metrics", new MetricBatchRequest([.. samples]), Api.Json);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<MetricBatchResponse>(Api.Json))!;
+        }
+        MetricSampleDto Disk(string name, int secondsAgo = 0) => agent.Sample(M.DiskUsage, 1, secondsAgo, ("disk", name));
+        Task<int> SeriesAsync() => server.DbAsync(db => db.LatestMetrics.CountAsync(l => l.DeviceId == agent.DeviceId && l.Metric != M.DeviceUp));
+
+        // A series cannot be started with old data, which would let it age out and free its place at once.
+        Assert.Equal(1, (await SendAsync(Disk("old", secondsAgo: 2 * 86400))).Rejected);
+
+        // Concurrent batches share the same free places.
+        var results = await Task.WhenAll(Enumerable.Range(0, 8).Select(i => SendAsync(Disk($"a{i}"), Disk($"b{i}"))));
+        Assert.Equal(3, results.Sum(r => r.Accepted));
+        Assert.Equal(13, results.Sum(r => r.Rejected));
+        Assert.Equal(3, await SeriesAsync());
+
+        // Known series keep working when the limit is reached; refused ones leave nothing behind.
+        var known = await server.DbAsync(db => db.LatestMetrics.Where(l => l.DeviceId == agent.DeviceId && l.Metric == M.DiskUsage)
+            .Select(l => l.DimensionKey).FirstAsync());
+        var custom = $"custom.s{Guid.NewGuid():N}";
+        var reply = await SendAsync(Disk(DimensionKey.Parse(known)["disk"], secondsAgo: 1),
+            new MetricSampleDto(custom, 1, "count", server.Clock.GetUtcNow(), null));
+        Assert.Equal((1, 1), (reply.Accepted, reply.Rejected));
+        Assert.Contains("limit of 3", Assert.Single(reply.RejectionReasons));
+        Assert.False(await server.DbAsync(db => db.MetricDefinitions.AnyAsync(d => d.Name == custom)));
+    }
+
+    [Fact]
     public async Task A_refused_user_update_changes_nothing()
     {
         var admin = await server.SignInAsync();
