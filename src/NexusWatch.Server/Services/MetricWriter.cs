@@ -7,14 +7,10 @@ using NexusWatch.Server.Data;
 namespace NexusWatch.Server.Services;
 
 /// <summary>Single write path for samples from agents and from the server's own checks.</summary>
-public sealed class MetricWriter(NexusDbContext db, IRealtimeNotifier realtime, TimeProvider clock)
+public sealed class MetricWriter(NexusDbContext db, AgentSeriesLimiter limiter, IRealtimeNotifier realtime, TimeProvider clock)
 {
     private sealed record Row(Guid DeviceId, string Metric, string Key, DateTimeOffset Timestamp, double Value);
-    private sealed record SeriesId(string Metric, string Key);
     private sealed record SeriesLimit(Guid DeviceId, int MaxSeries);
-
-    /// <summary>An agent may start a series only with a sample at most this old.</summary>
-    private static readonly TimeSpan NewSeriesMaxAge = TimeSpan.FromDays(1);
 
     /// <returns>Number of new rows. Replayed samples are ignored by the primary key.</returns>
     public Task<int> WriteAsync(Guid deviceId, IReadOnlyCollection<MetricSampleDto> samples, CancellationToken ct) =>
@@ -51,7 +47,9 @@ public sealed class MetricWriter(NexusDbContext db, IRealtimeNotifier realtime, 
         var overLimit = 0;
         if (limit is not null)
         {
-            var refused = await RefusedSeriesAsync(limit, rows, ct);
+            var series = rows.GroupBy(r => new SeriesId(r.Metric, r.Key))
+                .Select(g => (Id: g.Key, Newest: g.Max(r => r.Timestamp))).ToList();
+            var refused = await limiter.RefusedAsync(limit.DeviceId, limit.MaxSeries, series, ct);
             if (refused.Count > 0) overLimit = rows.RemoveAll(r => refused.Contains(new SeriesId(r.Metric, r.Key)));
         }
         rows = rows.DistinctBy(r => (r.DeviceId, r.Metric, r.Key, r.Timestamp)).ToList();
@@ -61,9 +59,7 @@ public sealed class MetricWriter(NexusDbContext db, IRealtimeNotifier realtime, 
         var definitions = samples.Select(s => s.Sample)
             .Where(s => stored.Contains(s.Metric) && !MetricCatalog.Units.ContainsKey(s.Metric))
             .GroupBy(s => s.Metric).Select(g => (g.Key, g.First().Unit)).OrderBy(d => d.Key, StringComparer.Ordinal).ToList();
-        foreach (var (name, unit) in definitions)
-            await db.Database.ExecuteSqlAsync(
-                $"""INSERT INTO "MetricDefinitions" ("Name","Unit") VALUES ({name},{unit}) ON CONFLICT DO NOTHING""", ct);
+        await StoreDefinitionsAsync(definitions, ct);
 
         var inserted = await db.Database.ExecuteSqlRawAsync(
             """
@@ -93,47 +89,21 @@ public sealed class MetricWriter(NexusDbContext db, IRealtimeNotifier realtime, 
         return (inserted, overLimit);
     }
 
-    /// <summary>
-    /// Finds the new series of a batch that must not be created. A batch with known series only costs one index
-    /// lookup per series and takes no lock.
-    /// </summary>
-    private async Task<HashSet<SeriesId>> RefusedSeriesAsync(SeriesLimit limit, List<Row> rows, CancellationToken ct)
+    /// <summary>One statement for all custom metrics of a batch.</summary>
+    private async Task StoreDefinitionsAsync(List<(string Name, string Unit)> definitions, CancellationToken ct)
     {
-        var series = rows.GroupBy(r => new SeriesId(r.Metric, r.Key))
-            .Select(g => (Id: g.Key, Newest: g.Max(r => r.Timestamp))).ToList();
-        var unknown = await UnknownAsync(limit.DeviceId, series.Select(s => s.Id).ToList(), ct);
-        if (unknown.Count == 0) return [];
-
-        // Concurrent batches of one device must not each fill the same free places. Held until commit.
-        await db.Database.ExecuteSqlAsync(
-            $"SELECT pg_advisory_xact_lock(hashtextextended({limit.DeviceId.ToString()}, 0))", ct);
-        unknown = await UnknownAsync(limit.DeviceId, [.. unknown], ct);
-        if (unknown.Count == 0) return [];
-
-        var held = await db.LatestMetrics.CountAsync(l => l.DeviceId == limit.DeviceId && l.Metric != M.DeviceUp
-            && !l.Metric.StartsWith("probe.") && !l.Metric.StartsWith("snmp."), ct);
-        var free = Math.Max(0, limit.MaxSeries - held);
-
-        // A series enters the live table with the age of its first sample, and retention removes it by that age. Without
-        // this bound, back-dated samples would free their place again almost at once and the limit would not hold.
-        var oldestNew = clock.GetUtcNow() - NewSeriesMaxAge;
-        var admitted = series.Where(s => unknown.Contains(s.Id) && s.Newest >= oldestNew)
-            .Take(free).Select(s => s.Id).ToHashSet();
-        unknown.ExceptWith(admitted);
-        return unknown;
-    }
-
-    private async Task<HashSet<SeriesId>> UnknownAsync(Guid deviceId, List<SeriesId> series, CancellationToken ct) =>
-        (await db.Database.SqlQueryRaw<SeriesId>(
+        if (definitions.Count == 0) return;
+        await db.Database.ExecuteSqlRawAsync(
             """
-            SELECT x.m AS "Metric", x.k AS "Key" FROM unnest(@metrics, @keys) AS x(m, k)
-            WHERE NOT EXISTS (SELECT 1 FROM "LatestMetrics" l
-                              WHERE l."DeviceId" = @device AND l."Metric" = x.m AND l."DimensionKey" = x.k)
+            INSERT INTO "MetricDefinitions" ("Name","Unit")
+            SELECT n, u FROM unnest(@names, @units) AS x(n, u) ON CONFLICT DO NOTHING
             """,
-            new NpgsqlParameter("device", deviceId),
-            new NpgsqlParameter("metrics", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = series.Select(s => s.Metric).ToArray() },
-            new NpgsqlParameter("keys", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = series.Select(s => s.Key).ToArray() })
-            .ToListAsync(ct)).ToHashSet();
+            new object[]
+            {
+                new NpgsqlParameter("names", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = definitions.Select(d => d.Name).ToArray() },
+                new NpgsqlParameter("units", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = definitions.Select(d => d.Unit).ToArray() },
+            }, ct);
+    }
 
     private static object[] Parameters(List<Row> rows, params NpgsqlParameter[] extra) =>
     [

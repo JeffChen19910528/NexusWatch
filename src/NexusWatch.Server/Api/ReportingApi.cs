@@ -1,6 +1,4 @@
-using Microsoft.EntityFrameworkCore;
 using NexusWatch.Contracts;
-using NexusWatch.Server.Data;
 using NexusWatch.Server.Security;
 using NexusWatch.Server.Services;
 
@@ -37,24 +35,12 @@ public static class ReportingApi
             return Results.Ok(await availability.ReportAsync(metric, deviceId, start, end, ct));
         });
 
-        read.MapGet("/analytics/alert-frequency", async (NexusDbContext db, TimeProvider clock, CancellationToken ct,
+        read.MapGet("/analytics/alert-frequency", async (AlertFrequencyQuery frequency, TimeProvider clock, CancellationToken ct,
             string? range, DateTimeOffset? from, DateTimeOffset? to) =>
         {
             if (!TimeRange.TryParse(range ?? "7d", from, to, clock.GetUtcNow(), out var start, out var end))
                 return EndpointExtensions.Invalid(TimeRange.Error);
-            var hourly = end - start <= TimeSpan.FromHours(48);
-            var rows = await db.Alerts.Where(a => a.TriggeredAt >= start && a.TriggeredAt <= end)
-                .Select(a => new { a.TriggeredAt, a.Severity }).ToListAsync(ct);
-            return Results.Ok(new
-            {
-                from = start, to = end, bucket = hourly ? "hour" : "day",
-                items = rows.GroupBy(r =>
-                    {
-                        var t = r.TriggeredAt.ToUniversalTime();
-                        return (At: new DateTimeOffset(t.Year, t.Month, t.Day, hourly ? t.Hour : 0, 0, 0, TimeSpan.Zero), r.Severity);
-                    })
-                    .Select(g => new { t = g.Key.At, severity = g.Key.Severity, count = g.Count() }).OrderBy(x => x.t),
-            });
+            return Results.Ok(await frequency.GetAsync(start, end, ct));
         });
     }
 

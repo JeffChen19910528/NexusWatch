@@ -16,6 +16,9 @@ public sealed class AlertEngine(
         IReadOnlyDictionary<Guid, MonitoredDevice> Devices, DateTimeOffset Now, PlatformSettings Settings)
     {
         public TimeSpan StaleAfter => TimeSpan.FromSeconds(Settings.StaleDataSeconds);
+
+        /// <summary>Latest values, loaded once per metric however many rules watch it.</summary>
+        public Dictionary<string, List<LatestMetric>> SeriesByMetric { get; } = new(StringComparer.Ordinal);
     }
 
     public async Task EvaluateAsync(CancellationToken ct)
@@ -50,7 +53,7 @@ public sealed class AlertEngine(
         var previousAlerts = await LoadPreviousAlertsAsync(rule, cycle.Now, ct);
         var changes = new List<AlertChange>();
 
-        var series = (await LoadSeriesAsync(rule, ct))
+        var series = (await LoadSeriesAsync(rule, cycle, ct))
             .Where(s => cycle.Devices.TryGetValue(s.DeviceId, out var d) && AlertScope.Includes(rule, d)).ToList();
         var history = await LoadHistoryAsync(rule, series, cycle, ct);
 
@@ -78,12 +81,14 @@ public sealed class AlertEngine(
         foreach (var change in changes) await realtime.AlertChangedAsync(change.Alert);
     }
 
-    private async Task<List<LatestMetric>> LoadSeriesAsync(AlertRule rule, CancellationToken ct)
+    private async Task<IEnumerable<LatestMetric>> LoadSeriesAsync(AlertRule rule, Cycle cycle, CancellationToken ct)
     {
-        var series = await db.LatestMetrics.AsNoTracking().Where(l => l.Metric == rule.Metric).ToListAsync(ct);
-        if (!string.IsNullOrEmpty(rule.DimensionFilter))
-            series = series.Where(s => s.DimensionKey.Contains(rule.DimensionFilter, StringComparison.OrdinalIgnoreCase)).ToList();
-        return series;
+        if (!cycle.SeriesByMetric.TryGetValue(rule.Metric, out var series))
+            cycle.SeriesByMetric[rule.Metric] = series =
+                await db.LatestMetrics.AsNoTracking().Where(l => l.Metric == rule.Metric).ToListAsync(ct);
+        return string.IsNullOrEmpty(rule.DimensionFilter)
+            ? series
+            : series.Where(s => s.DimensionKey.Contains(rule.DimensionFilter, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The alert that matters for each series: the open one, otherwise the newest still inside the cooldown.</summary>

@@ -25,9 +25,7 @@ public sealed class OverviewQuery(NexusDbContext db, SettingsService settingsSer
             .Where(l => ids.Contains(l.DeviceId) && Wanted.Contains(l.Metric) && l.Timestamp >= fresh).ToListAsync(ct);
         var fleet = new FleetMetrics(latest);
 
-        var openAlerts = await db.Alerts.AsNoTracking().Include(a => a.Device)
-            .Where(a => ids.Contains(a.DeviceId) && (a.Status == AlertStatus.Triggered || a.Status == AlertStatus.Acknowledged))
-            .OrderByDescending(a => a.Severity).ThenByDescending(a => a.TriggeredAt).ToListAsync(ct);
+        var alerts = await AlertsAsync(ids, ct);
         var events = await db.DeviceEvents.AsNoTracking().Where(e => ids.Contains(e.DeviceId))
             .OrderByDescending(e => e.Timestamp).Take(10).ToListAsync(ct);
 
@@ -35,7 +33,7 @@ public sealed class OverviewQuery(NexusDbContext db, SettingsService settingsSer
         {
             generatedAt = now,
             devices = CountDevices(devices),
-            alerts = SummarizeAlerts(openAlerts),
+            alerts,
             cpuPercent = fleet.WeightedAverage(M.CpuUsage, M.CpuCores),
             memoryPercent = fleet.Percentage(M.MemUsed, M.MemTotal),
             storagePercent = fleet.Percentage(M.DiskUsed, M.DiskTotal),
@@ -60,13 +58,23 @@ public sealed class OverviewQuery(NexusDbContext db, SettingsService settingsSer
         unknown = devices.Count(d => d.Status == DeviceStatus.Unknown),
     };
 
-    private static object SummarizeAlerts(List<Alert> open) => new
+    /// <summary>Open alerts: counted by the database, with only the ten shown ones loaded.</summary>
+    private async Task<object> AlertsAsync(Guid[] deviceIds, CancellationToken ct)
     {
-        critical = open.Count(a => a.Severity == Severity.Critical),
-        warning = open.Count(a => a.Severity == Severity.Warning),
-        information = open.Count(a => a.Severity == Severity.Information),
-        items = open.Take(10).Select(a => new { a.Id, a.DeviceId, deviceName = a.Device!.Name, a.Severity, a.Status, a.Message, a.TriggeredAt }),
-    };
+        var open = db.Alerts.AsNoTracking().Where(a =>
+            deviceIds.Contains(a.DeviceId) && (a.Status == AlertStatus.Triggered || a.Status == AlertStatus.Acknowledged));
+        var counts = await open.GroupBy(a => a.Severity).Select(g => new { Severity = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Severity, x => x.Count, ct);
+        var shown = await open.Include(a => a.Device).OrderByDescending(a => a.Severity).ThenByDescending(a => a.TriggeredAt)
+            .Take(10).ToListAsync(ct);
+        return new
+        {
+            critical = counts.GetValueOrDefault(Severity.Critical),
+            warning = counts.GetValueOrDefault(Severity.Warning),
+            information = counts.GetValueOrDefault(Severity.Information),
+            items = shown.Select(a => new { a.Id, a.DeviceId, deviceName = a.Device!.Name, a.Severity, a.Status, a.Message, a.TriggeredAt }),
+        };
+    }
 
     private static object? SummarizeIis(FleetMetrics fleet)
     {

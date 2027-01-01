@@ -44,9 +44,10 @@ public sealed class WindowsServiceCollector(IWindowsServiceSource source, TimePr
             .ToList();
         var at = clock.GetUtcNow();
         var result = new CollectionResult { Inventory = new InventoryDto { Services = services } };
+        var byName = services.ToLookup(s => s.Name, StringComparer.OrdinalIgnoreCase);
         foreach (var watched in context.Policy.WatchedServices)
         {
-            var match = services.FirstOrDefault(s => s.Name.Equals(watched, StringComparison.OrdinalIgnoreCase));
+            var match = byName[watched].FirstOrDefault();
             result.Add(M.ServiceUp, match?.State == ServiceState.Running ? 1 : 0, at, ("service", watched));
         }
         return Task.FromResult(result);

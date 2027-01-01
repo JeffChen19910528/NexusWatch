@@ -80,10 +80,7 @@ public sealed class IisCollector(IIisEnvironment iis, IOptions<AgentOptions> opt
         var sites = configuration?.Sites ?? [];
 
         // Without configuration access, pool states still come from the APP_POOL_WAS counter.
-        var pools = configuration?.Pools ?? counters!.PoolStates.Select(p => new IisAppPoolDto(
-            p.Key, PoolStateName(p.Value), null, null, null, null,
-            counters.Workers.Where(w => w.Pool.Equals(p.Key, StringComparison.OrdinalIgnoreCase))
-                .Select(w => new IisWorkerDto(w.Pid, null, null)).ToList())).ToList();
+        var pools = configuration?.Pools ?? PoolsFromCounters(counters!);
 
         // Runtime state can be unreadable even when configuration is readable; the WAS counter still knows it.
         if (counters is not null)
@@ -137,6 +134,13 @@ public sealed class IisCollector(IIisEnvironment iis, IOptions<AgentOptions> opt
 
         result.Inventory = new InventoryDto { Iis = new IisInventoryDto(true, status, sites, enrichedPools) };
         return Task.FromResult(result);
+    }
+
+    private static List<IisAppPoolDto> PoolsFromCounters(IisCounters counters)
+    {
+        var workers = counters.Workers.ToLookup(w => w.Pool, w => new IisWorkerDto(w.Pid, null, null), StringComparer.OrdinalIgnoreCase);
+        return counters.PoolStates
+            .Select(p => new IisAppPoolDto(p.Key, PoolStateName(p.Value), null, null, null, null, workers[p.Key].ToList())).ToList();
     }
 
     /// <summary>Values of the APP_POOL_WAS "Current Application Pool State" counter.</summary>

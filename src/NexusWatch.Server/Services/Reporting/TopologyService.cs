@@ -14,8 +14,9 @@ public sealed class TopologyService(NexusDbContext db, AuditService audit)
         var devices = await db.Devices.AsNoTracking().Include(d => d.Group).Include(d => d.Tags).AsQueryable()
             .Filter(environment, groupId, null).OrderBy(d => d.Name).Take(1000).ToListAsync(ct);
         var ids = devices.Select(d => d.Id).ToHashSet();
-        var relationships = (await db.DeviceRelationships.AsNoTracking().ToListAsync(ct))
-            .Where(r => ids.Contains(r.SourceDeviceId) && ids.Contains(r.TargetDeviceId)).ToList();
+        var shown = ids.ToArray();
+        var relationships = await db.DeviceRelationships.AsNoTracking()
+            .Where(r => shown.Contains(r.SourceDeviceId) && shown.Contains(r.TargetDeviceId)).ToListAsync(ct);
         var vms = await db.VirtualMachines.AsNoTracking().Include(v => v.Hypervisor).Take(2000).ToListAsync(ct);
         return new
         {

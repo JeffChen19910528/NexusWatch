@@ -29,7 +29,7 @@ public static class DomainServices
 
     private static IServiceCollection AddNotifications(this IServiceCollection services) => services
         .AddScoped<NotificationService>()
-        .AddScoped<IAlertNotificationQueue>(sp => sp.GetRequiredService<NotificationService>())
+        .AddScoped<IAlertNotificationQueue, NotificationQueue>()
         .AddScoped<NotificationGateway>()
         .AddScoped<ChannelTester>()
         .AddScoped<INotificationSender, EmailSender>()
@@ -38,6 +38,7 @@ public static class DomainServices
 
     private static IServiceCollection AddMetricsAndInventory(this IServiceCollection services) => services
         .AddScoped<MetricWriter>()
+        .AddScoped<AgentSeriesLimiter>()
         .AddScoped<HistoryService>()
         .AddScoped<DataMaintenanceService>()
         .AddScoped<InventoryService>()
@@ -75,6 +76,8 @@ public static class DomainServices
     private static IServiceCollection AddReporting(this IServiceCollection services) => services
         .AddScoped<DeviceListQuery>()
         .AddScoped<OverviewQuery>()
+        .AddScoped<AlertFrequencyQuery>()
+        .AddScoped<ServiceListQuery>()
         .AddScoped<AvailabilityQuery>()
         .AddScoped<CapacityReports>()
         .AddScoped<IisStatisticsQuery>()

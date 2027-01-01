@@ -17,7 +17,13 @@ const GROUPINGS: Record<string, { label: string; keys: (n: TopologyNode) => stri
 
 function grouped(nodes: TopologyNode[], grouping: string) {
   const groups = new Map<string, TopologyNode[]>();
-  for (const node of nodes) for (const key of GROUPINGS[grouping]!.keys(node)) groups.set(key, [...(groups.get(key) ?? []), node]);
+  for (const node of nodes) {
+    for (const key of GROUPINGS[grouping]!.keys(node)) {
+      const members = groups.get(key);
+      if (members) members.push(node);
+      else groups.set(key, [node]);
+    }
+  }
   return [...groups.entries()].sort();
 }
 

@@ -265,10 +265,11 @@ public sealed class SystemdServiceCollector(ICommandRunner commands, TimeProvide
             .ToList();
 
         var result = new CollectionResult();
+        var byName = services.ToLookup(s => s.Name, StringComparer.Ordinal);
         foreach (var watched in context.Policy.WatchedServices)
         {
             var name = watched.EndsWith(".service", StringComparison.Ordinal) ? watched : watched + ".service";
-            var match = services.FirstOrDefault(s => s.Name == name);
+            var match = byName[name].FirstOrDefault();
             // A watched unit that systemd no longer lists is not running.
             result.Add(M.ServiceUp, match?.State == ServiceState.Running ? 1 : 0, at, ("service", watched));
         }

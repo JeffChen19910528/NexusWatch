@@ -19,29 +19,23 @@ public sealed class DeviceStatusService(
         var warmingUp = now - started.At < offlineAfter;
 
         var devices = await db.Devices.Where(d => d.Enabled).ToListAsync(ct);
-        var agents = (await db.Agents.AsNoTracking().Where(a => a.RevokedAt == null).ToListAsync(ct)).ToLookup(a => a.DeviceId);
-        var probes = (await db.Probes.AsNoTracking().Where(p => p.Enabled && p.LastUp != null).ToListAsync(ct)).ToLookup(p => p.DeviceId);
-        var snmp = await db.NetworkDevices.AsNoTracking().Where(n => n.Enabled && n.Reachable != null).ToDictionaryAsync(n => n.DeviceId, ct);
+        var heartbeats = await LastHeartbeatsAsync(ct);
+        var checks = await CheckResultsAsync(ct);
 
         var changed = new List<MonitoredDevice>();
         var samples = new List<(Guid, MetricSampleDto)>();
         foreach (var device in devices)
         {
             DeviceStatus status;
-            var deviceAgents = agents[device.Id].ToList();
-            if (deviceAgents.Count > 0)
+            if (heartbeats.TryGetValue(device.Id, out var last))
             {
-                var last = deviceAgents.Max(a => a.LastHeartbeat);
-                if (last is null) status = DeviceStatus.Unknown;
-                else if (now - last <= offlineAfter) { status = DeviceStatus.Online; device.LastSeen = last; }
-                else if (warmingUp) continue;
-                else status = DeviceStatus.Offline;
+                if (DeviceStatusRules.FromHeartbeat(last, now, offlineAfter, warmingUp) is not { } derived) continue;
+                status = derived;
+                if (status == DeviceStatus.Online) device.LastSeen = last;
             }
             else
             {
-                var results = probes[device.Id].Select(p => p.LastUp == true).ToList();
-                if (snmp.TryGetValue(device.Id, out var network)) results.Add(network.Reachable == true);
-                status = results.Count == 0 ? DeviceStatus.Unknown : results.Any(r => r) ? DeviceStatus.Online : DeviceStatus.Offline;
+                status = DeviceStatusRules.FromChecks(checks[device.Id].ToList());
                 if (status == DeviceStatus.Online) device.LastSeen = now;
             }
 
@@ -62,6 +56,21 @@ public sealed class DeviceStatusService(
         await writer.WriteManyAsync(samples, ct);
         foreach (var d in changed)
             await realtime.DeviceChangedAsync(d);
+    }
+
+    /// <summary>The newest heartbeat of each device that has an active agent; null when none has reported yet.</summary>
+    private async Task<Dictionary<Guid, DateTimeOffset?>> LastHeartbeatsAsync(CancellationToken ct) =>
+        (await db.Agents.Where(a => a.RevokedAt == null).Select(a => new { a.DeviceId, a.LastHeartbeat }).ToListAsync(ct))
+        .GroupBy(a => a.DeviceId).ToDictionary(g => g.Key, g => g.Max(a => a.LastHeartbeat));
+
+    /// <summary>The latest outcome of every endpoint check and SNMP poll, by device.</summary>
+    private async Task<ILookup<Guid, bool>> CheckResultsAsync(CancellationToken ct)
+    {
+        var probes = await db.Probes.Where(p => p.Enabled && p.LastUp != null)
+            .Select(p => new { p.DeviceId, Up = p.LastUp == true }).ToListAsync(ct);
+        var snmp = await db.NetworkDevices.Where(n => n.Enabled && n.Reachable != null)
+            .Select(n => new { n.DeviceId, Up = n.Reachable == true }).ToListAsync(ct);
+        return probes.Concat(snmp).ToLookup(r => r.DeviceId, r => r.Up);
     }
 }
 

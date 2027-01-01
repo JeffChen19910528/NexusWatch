@@ -16,6 +16,7 @@ const COLORS: Record<string, string> = { Critical: STATUS.critical, Warning: STA
 
 function chartOption(data: Frequency, dark: boolean) {
   const times = [...new Set(data.items.map((i) => i.t))].sort();
+  const counts = new Map(data.items.map((i) => [`${i.t}|${i.severity}`, i.count]));
   const axis = axisStyle(dark);
   const ink = dark ? INK.dark : INK.light;
   const label = (value: string) => data.bucket === 'hour' ? new Date(value).toLocaleString(formatLocale()) : new Date(value).toLocaleDateString(formatLocale());
@@ -27,7 +28,7 @@ function chartOption(data: Frequency, dark: boolean) {
     series: Object.keys(COLORS).map((severity) => ({
       name: t(severity), type: 'bar', stack: 'alerts', barMaxWidth: 28,
       itemStyle: { color: COLORS[severity], borderColor: ink.surface, borderWidth: 1 },
-      data: times.map((time) => data.items.find((i) => i.t === time && i.severity === severity)?.count ?? 0),
+      data: times.map((time) => counts.get(`${time}|${severity}`) ?? 0),
     })),
   };
 }

@@ -16,10 +16,16 @@ import { t } from '../lib/i18n';
 import { choices } from '../lib/options';
 import { useAction, useData } from '../lib/useData';
 
+/** Looks up a device name by id; the id itself when the device is outside the current scope. */
+function nodeNames(data: Data) {
+  const names = new Map(data.nodes.map((n) => [n.id, n.name]));
+  return (id: string) => names.get(id) ?? id;
+}
+
 function Relationships({ data }: { data: Data }) {
   const { can } = useApp();
   const action = useAction();
-  const name = (id: string) => data.nodes.find((n) => n.id === id)?.name ?? id;
+  const name = nodeNames(data);
   const translated = (v: string) => t(v);
   return (
     <Card size="small" title={t('Relationships')} extra={<Typography.Text type="secondary">{t('Only configured links (solid) and hypervisor-reported VMs (dashed) are drawn.')}</Typography.Text>}>
@@ -34,7 +40,7 @@ function Relationships({ data }: { data: Data }) {
 }
 
 function VmInventory({ data }: { data: Data }) {
-  const name = (id: string) => data.nodes.find((n) => n.id === id)?.name ?? id;
+  const name = nodeNames(data);
   if (data.virtualMachines.length === 0) return null;
   return (
     <Card size="small" title={t('Virtual machine inventory ({count})', { count: data.virtualMachines.length })}>
